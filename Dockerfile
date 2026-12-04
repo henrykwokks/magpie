@@ -46,8 +46,6 @@ ENV HOME=/config/home \
     XDG_STATE_HOME=/config/state \
     MAGPIE_ADDR=0.0.0.0:3425
 
-VOLUME /config
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["/magpie", "healthcheck"]
 
