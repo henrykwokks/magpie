@@ -1,0 +1,3032 @@
+// The viewer shell (docs/subsystems/artifacts.md, "Comments"): it frames
+// the artifact's page and draws its comments over it: the comment mode a
+// click on the page anchors a new thread in, the pins where threads sit,
+// a thread's card, and the list of every thread. The page's runtime
+// tells it where things are on the page; the shell alone reads and
+// writes the threads, with its own token. Called with its config
+// (ShellConfig).
+(function (C) {
+  "use strict";
+  var frame = document.getElementById("page"), ui = document.getElementById("ui");
+  var MSG = "artifact-shell";
+  var DEV_CAPS = ["camera", "microphone", "geolocation", "midi", "motion", "screenshare", "speech"];
+  var DEV_ALLOW = {
+    camera: ["camera"],
+    microphone: ["microphone"],
+    geolocation: ["geolocation"],
+    midi: ["midi"],
+    motion: ["accelerometer", "gyroscope", "magnetometer"],
+    screenshare: ["display-capture"],
+    speech: ["microphone"]
+  };
+  var DPERM = "magpie.artifact." + C.id + ".dev:";
+  var PGRANT = "magpie.artifact." + C.id + ".paste";
+  function devGrantOf(cap) { try { return localStorage.getItem(DPERM + cap) || "prompt"; } catch (e) { return "prompt"; } }
+  function setDevGrant(cap, g) { try { if (g === "prompt") localStorage.removeItem(DPERM + cap); else localStorage.setItem(DPERM + cap, g); } catch (e) {} }
+  function pGrantOf() { try { return localStorage.getItem(PGRANT) || "prompt"; } catch (e) { return "prompt"; } }
+  function setPGrant(g) { try { if (g === "prompt") localStorage.removeItem(PGRANT); else localStorage.setItem(PGRANT, g); } catch (e) {} }
+  function delegatedDevices() {
+    var out = [];
+    DEV_CAPS.forEach(function (c) { if (devGrantOf(c) === "granted") out.push(c); });
+    return out;
+  }
+  var activeDelegated = [];
+  function syncFrameAllow() {
+    var base = ["autoplay", "clipboard-write", "fullscreen"];
+    var seen = { autoplay: 1, "clipboard-write": 1, fullscreen: 1 };
+    activeDelegated = delegatedDevices();
+    activeDelegated.forEach(function (c) {
+      (DEV_ALLOW[c] || []).forEach(function (tok) { if (!seen[tok]) { seen[tok] = 1; base.push(tok); } });
+    });
+    frame.setAttribute("allow", base.join("; "));
+  }
+  syncFrameAllow();
+  frame.src = C.src + location.hash;
+
+  // -- words ------------------------------------------------------------
+  var WORDS = {
+    zh: { "Comment": "评论", "Comments": "评论", "Add comments": "添加评论", "Add a comment": "添加评论", "Reply": "回复", "Send to {agent}": "发给 {agent}", "Choose an agent": "选择 agent", "Open": "未解决", "Resolved": "已解决", "Resolve": "解决", "Reopen": "重新打开", "Delete": "删除", "Delete?": "确定删除？", "Edit": "编辑", "Edited": "已编辑", "Attach image": "添加图片", "Remove image": "移除图片", "Mute": "静音", "Unmute": "取消静音", "Allow once": "仅此次允许", "Close": "关闭", "Stop": "停止", "Try again": "重试", "{agent} is working…": "{agent} 正在处理…", "Waiting for {agent}…": "等待 {agent}…", "{agent} couldn't finish: {error}": "{agent} 没能完成：{error}", "It quit before answering.": "它还没回答就退出了。", "No comments yet": "还没有评论", "No resolved comments": "没有已解决的评论", "Comment on the page": "评论整个页面", "You": "你", "The whole page": "整个页面", "Couldn't post: {error}": "没能发出：{error}", "1 reply": "1 条回复", "{n} replies": "{n} 条回复", "magpie can't be reached": "连不上 magpie", "No agent can take it on this computer": "这台电脑上没有能处理它的 agent", "Save “{name}”?": "保存“{name}”？", "Save": "保存", "Cancel": "取消", "Reading aloud": "正在朗读", "Listening": "正在听", "Let “{name}” take dictation?": "允许“{name}”听写？", "It gets the words you say, never the sound.": "它只拿到你说的文字，拿不到声音。", "Allow": "允许", "Don't allow": "不允许", "Ask": "询问", "Permissions": "权限", "Dictation": "听写", "Let “{name}” use {server}?": "允许“{name}”使用 {server}？", "It can run {tools} as you.": "它能以你的身份运行 {tools}。", "Let “{name}” read the files in {folder}?": "允许“{name}”读取 {folder} 里的文件？", "Files": "文件", "Let “{name}” comment as you?": "允许“{name}”以你的身份评论？", "Clipboard": "剪贴板", "Let “{name}” read your clipboard?": "允许“{name}”读取你的剪贴板？", "Camera": "摄像头", "Microphone": "麦克风", "Location": "位置信息", "MIDI": "MIDI 设备", "Motion sensors": "动作传感器", "Screen share": "屏幕共享", "Speech recognition": "语音识别", "Let “{name}” use {device}?": "允许“{name}”使用{device}？", "Network": "网络访问", "Share": "分享", "Link copied": "已复制链接", "People": "在线成员", "Install as app": "安装为应用", "Install “{name}”?": "安装“{name}”？", "It opens in its own window, always at its newest version.": "它在自己的窗口里打开，总是最新版本。", "Install": "安装", "In Safari, choose File › Add to Dock.": "在 Safari 里选择“文件 › 添加到程序坞”。", "Use the app button in the address bar.": "使用地址栏里的应用按钮。", "This browser can't install apps. Open the page in Chrome, Edge or Safari.": "这个浏览器不能安装应用。请在 Chrome、Edge 或 Safari 里打开这个页面。", "OK": "好", "Versions": "版本", "Version {n}": "版本 {n}", "Latest": "最新", "Saved from the page": "由页面保存", "More": "更多", "Theme": "外观", "System": "跟随系统", "Light": "浅色", "Dark": "深色", "Viewport": "视口宽度", "Full": "全宽", "View source": "查看源代码", "Find in page": "页面内查找", "Export HTML": "导出 HTML", "Export ZIP": "导出 ZIP", "Print": "打印", "Rename page…": "重命名页面…", "Rename": "重命名", "Duplicate": "创建副本", "Duplicated": "已创建副本", "Permissions & storage": "权限与存储", "Storage": "存储", "Database": "数据库", "Assets": "资源文件", "Clear data": "清空数据", "Clear assets": "清空资源", "Copy": "复制", "Copied": "已复制", "No matches": "无匹配", "Previous": "上一个", "Next": "下一个", "Dictate": "语音输入", "All": "全部", "Agents": "Agent", "Filter comments": "筛选评论", "Copy comment link": "复制评论链接", "Following {name}": "正在跟随 {name}", "Follow viewer {name}": "跟随 {name}", "Deleted": "已删除", "{n} docs": "{n} 条文档", "{n} files": "{n} 个文件", "Binary file ({size})": "二进制文件（{size}）", "File too large to preview ({size})": "文件过大无法预览（{size}）", "Title": "标题" },
+    "zh-TW": { "Comment": "留言", "Comments": "留言", "Add comments": "新增留言", "Add a comment": "新增留言", "Reply": "回覆", "Send to {agent}": "傳給 {agent}", "Choose an agent": "選擇 agent", "Open": "未解決", "Resolved": "已解決", "Resolve": "解決", "Reopen": "重新開啟", "Delete": "刪除", "Delete?": "確定刪除？", "Edit": "編輯", "Edited": "已編輯", "Attach image": "附加圖片", "Remove image": "移除圖片", "Mute": "靜音", "Unmute": "取消靜音", "Allow once": "僅此次允許", "Close": "關閉", "Stop": "停止", "Try again": "重試", "{agent} is working…": "{agent} 正在處理…", "Waiting for {agent}…": "等待 {agent}…", "{agent} couldn't finish: {error}": "{agent} 沒能完成：{error}", "It quit before answering.": "它還沒回答就結束了。", "No comments yet": "還沒有留言", "No resolved comments": "沒有已解決的留言", "Comment on the page": "留言給整個頁面", "You": "你", "The whole page": "整個頁面", "Couldn't post: {error}": "沒能送出：{error}", "1 reply": "1 則回覆", "{n} replies": "{n} 則回覆", "magpie can't be reached": "連不上 magpie", "No agent can take it on this computer": "這台電腦上沒有能處理它的 agent", "Save “{name}”?": "儲存「{name}」？", "Save": "儲存", "Cancel": "取消", "Reading aloud": "正在朗讀", "Listening": "正在聽", "Let “{name}” take dictation?": "允許「{name}」聽寫？", "It gets the words you say, never the sound.": "它只拿到你說的文字，拿不到聲音。", "Allow": "允許", "Don't allow": "不允許", "Ask": "詢問", "Permissions": "權限", "Dictation": "聽寫", "Let “{name}” use {server}?": "允許「{name}」使用 {server}？", "It can run {tools} as you.": "它能以你的身分執行 {tools}。", "Let “{name}” read the files in {folder}?": "允許「{name}」讀取 {folder} 裡的檔案？", "Files": "檔案", "Let “{name}” comment as you?": "允許「{name}」以你的身分留言？", "Clipboard": "剪貼簿", "Let “{name}” read your clipboard?": "允許「{name}」讀取你的剪貼簿？", "Camera": "相機", "Microphone": "麥克風", "Location": "位置資訊", "MIDI": "MIDI 裝置", "Motion sensors": "動作感測器", "Screen share": "螢幕分享", "Speech recognition": "語音辨識", "Let “{name}” use {device}?": "允許「{name}」使用{device}？", "Network": "網路存取", "Share": "分享", "Link copied": "已複製連結", "People": "線上成員", "Install as app": "安裝為應用程式", "Install “{name}”?": "安裝「{name}」？", "It opens in its own window, always at its newest version.": "它在自己的視窗裡開啟，永遠是最新版本。", "Install": "安裝", "In Safari, choose File › Add to Dock.": "在 Safari 裡選擇「檔案 › 加入 Dock」。", "Use the app button in the address bar.": "使用網址列裡的應用程式按鈕。", "This browser can't install apps. Open the page in Chrome, Edge or Safari.": "這個瀏覽器無法安裝應用程式。請在 Chrome、Edge 或 Safari 裡開啟這個頁面。", "OK": "好", "Versions": "版本", "Version {n}": "版本 {n}", "Latest": "最新", "Saved from the page": "由頁面儲存", "More": "更多", "Theme": "外觀", "System": "跟隨系統", "Light": "淺色", "Dark": "深色", "Viewport": "視窗寬度", "Full": "全寬", "View source": "檢視原始碼", "Find in page": "在頁面中尋找", "Export HTML": "匯出 HTML", "Export ZIP": "匯出 ZIP", "Print": "列印", "Rename page…": "重新命名頁面…", "Rename": "重新命名", "Duplicate": "建立副本", "Duplicated": "已建立副本", "Permissions & storage": "權限與儲存空間", "Storage": "儲存空間", "Database": "資料庫", "Assets": "資源檔案", "Clear data": "清除資料", "Clear assets": "清除資源", "Copy": "複製", "Copied": "已複製", "No matches": "無符合項目", "Previous": "上一個", "Next": "下一個", "Dictate": "語音輸入", "All": "全部", "Agents": "Agent", "Filter comments": "篩選留言", "Copy comment link": "複製留言連結", "Following {name}": "正在跟隨 {name}", "Follow viewer {name}": "跟隨 {name}", "Deleted": "已刪除", "{n} docs": "{n} 筆文件", "{n} files": "{n} 個檔案", "Binary file ({size})": "二進位檔案（{size}）", "File too large to preview ({size})": "檔案過大無法預覽（{size}）", "Title": "標題" },
+    ja: { "Comment": "コメント", "Comments": "コメント", "Add comments": "コメントを追加", "Add a comment": "コメントを追加", "Reply": "返信", "Send to {agent}": "{agent} に送る", "Choose an agent": "agent を選ぶ", "Open": "未解決", "Resolved": "解決済み", "Resolve": "解決", "Reopen": "再開", "Delete": "削除", "Delete?": "削除しますか？", "Edit": "編集", "Edited": "編集済み", "Attach image": "画像を添付", "Remove image": "画像を削除", "Mute": "ミュート", "Unmute": "ミュート解除", "Allow once": "今回のみ許可", "Close": "閉じる", "Stop": "停止", "Try again": "再試行", "{agent} is working…": "{agent} が作業中…", "Waiting for {agent}…": "{agent} を待っています…", "{agent} couldn't finish: {error}": "{agent} は完了できませんでした：{error}", "It quit before answering.": "回答する前に終了しました。", "No comments yet": "コメントはまだありません", "No resolved comments": "解決済みのコメントはありません", "Comment on the page": "ページ全体にコメント", "You": "あなた", "The whole page": "ページ全体", "Couldn't post: {error}": "投稿できませんでした：{error}", "1 reply": "返信 1 件", "{n} replies": "返信 {n} 件", "magpie can't be reached": "magpie に接続できません", "No agent can take it on this computer": "このコンピュータには対応できる agent がありません", "Save “{name}”?": "「{name}」を保存しますか？", "Save": "保存", "Cancel": "キャンセル", "Reading aloud": "読み上げ中", "Listening": "聞き取り中", "Let “{name}” take dictation?": "「{name}」に音声入力を許可しますか？", "It gets the words you say, never the sound.": "渡るのは話した言葉だけで、音声は渡りません。", "Allow": "許可", "Don't allow": "許可しない", "Ask": "毎回確認", "Permissions": "権限", "Dictation": "音声入力", "Let “{name}” use {server}?": "「{name}」に {server} の使用を許可しますか？", "It can run {tools} as you.": "あなたとして {tools} を実行できます。", "Let “{name}” read the files in {folder}?": "「{name}」に {folder} のファイルの読み取りを許可しますか？", "Files": "ファイル", "Let “{name}” comment as you?": "「{name}」にあなたとしてのコメントを許可しますか？", "Clipboard": "クリップボード", "Let “{name}” read your clipboard?": "「{name}」にクリップボードの読み取りを許可しますか？", "Camera": "カメラ", "Microphone": "マイク", "Location": "位置情報", "MIDI": "MIDI デバイス", "Motion sensors": "モーションセンサー", "Screen share": "画面共有", "Speech recognition": "音声認識", "Let “{name}” use {device}?": "「{name}」に{device}の使用を許可しますか？", "Network": "ネットワーク", "Share": "共有", "Link copied": "リンクをコピーしました", "People": "参加者", "Install as app": "アプリとしてインストール", "Install “{name}”?": "「{name}」をインストールしますか？", "It opens in its own window, always at its newest version.": "専用のウインドウで、常に最新のバージョンで開きます。", "Install": "インストール", "In Safari, choose File › Add to Dock.": "Safari で「ファイル › Dock に追加」を選んでください。", "Use the app button in the address bar.": "アドレスバーのアプリボタンを使ってください。", "This browser can't install apps. Open the page in Chrome, Edge or Safari.": "このブラウザはアプリをインストールできません。Chrome、Edge または Safari でページを開いてください。", "OK": "OK", "Versions": "バージョン", "Version {n}": "バージョン {n}", "Latest": "最新", "Saved from the page": "ページから保存", "More": "その他", "Theme": "テーマ", "System": "システム", "Light": "ライト", "Dark": "ダーク", "Viewport": "表示幅", "Full": "全幅", "View source": "ソースを表示", "Find in page": "ページ内検索", "Export HTML": "HTML を書き出す", "Export ZIP": "ZIP を書き出す", "Print": "印刷", "Rename page…": "ページ名を変更…", "Rename": "名前を変更", "Duplicate": "複製", "Duplicated": "複製しました", "Permissions & storage": "権限とストレージ", "Storage": "ストレージ", "Database": "データベース", "Assets": "アセット", "Clear data": "データを消去", "Clear assets": "アセットを消去", "Copy": "コピー", "Copied": "コピーしました", "No matches": "一致なし", "Previous": "前へ", "Next": "次へ", "Dictate": "音声入力", "All": "すべて", "Agents": "エージェント", "Filter comments": "コメントを絞り込む", "Copy comment link": "コメントのリンクをコピー", "Following {name}": "{name} をフォロー中", "Follow viewer {name}": "{name} をフォロー", "Deleted": "削除しました", "{n} docs": "{n} 件のドキュメント", "{n} files": "{n} 件のファイル", "Binary file ({size})": "バイナリファイル（{size}）", "File too large to preview ({size})": "ファイルが大きすぎてプレビューできません（{size}）", "Title": "タイトル" },
+    de: { "Comment": "Kommentieren", "Comments": "Kommentare", "Add comments": "Kommentare hinzufügen", "Add a comment": "Kommentar hinzufügen", "Reply": "Antworten", "Send to {agent}": "An {agent} senden", "Choose an agent": "Agent wählen", "Open": "Offen", "Resolved": "Erledigt", "Resolve": "Erledigen", "Reopen": "Wieder öffnen", "Delete": "Löschen", "Delete?": "Löschen?", "Edit": "Bearbeiten", "Edited": "Bearbeitet", "Attach image": "Bild anhängen", "Remove image": "Bild entfernen", "Mute": "Stummschalten", "Unmute": "Ton einschalten", "Allow once": "Einmal erlauben", "Close": "Schließen", "Stop": "Stoppen", "Try again": "Erneut versuchen", "{agent} is working…": "{agent} arbeitet…", "Waiting for {agent}…": "Wartet auf {agent}…", "{agent} couldn't finish: {error}": "{agent} wurde nicht fertig: {error}", "It quit before answering.": "Beendet, bevor eine Antwort kam.", "No comments yet": "Noch keine Kommentare", "No resolved comments": "Keine erledigten Kommentare", "Comment on the page": "Die ganze Seite kommentieren", "You": "Du", "The whole page": "Die ganze Seite", "Couldn't post: {error}": "Nicht gesendet: {error}", "1 reply": "1 Antwort", "{n} replies": "{n} Antworten", "magpie can't be reached": "magpie ist nicht erreichbar", "No agent can take it on this computer": "Kein Agent auf diesem Computer kann es übernehmen", "Save “{name}”?": "„{name}“ sichern?", "Save": "Sichern", "Cancel": "Abbrechen", "Reading aloud": "Wird vorgelesen", "Listening": "Hört zu", "Let “{name}” take dictation?": "„{name}“ Diktieren erlauben?", "It gets the words you say, never the sound.": "Die Seite bekommt nur deine Wörter, nie den Ton.", "Allow": "Erlauben", "Don't allow": "Nicht erlauben", "Ask": "Fragen", "Permissions": "Berechtigungen", "Dictation": "Diktieren", "Let “{name}” use {server}?": "„{name}“ {server} verwenden lassen?", "It can run {tools} as you.": "Die Seite kann {tools} in deinem Namen ausführen.", "Let “{name}” read the files in {folder}?": "„{name}“ die Dateien in {folder} lesen lassen?", "Files": "Dateien", "Let “{name}” comment as you?": "„{name}“ in deinem Namen kommentieren lassen?", "Clipboard": "Zwischenablage", "Let “{name}” read your clipboard?": "„{name}“ deine Zwischenablage lesen lassen?", "Camera": "Kamera", "Microphone": "Mikrofon", "Location": "Standort", "MIDI": "MIDI-Geräte", "Motion sensors": "Bewegungssensoren", "Screen share": "Bildschirmfreigabe", "Speech recognition": "Spracherkennung", "Let “{name}” use {device}?": "„{name}“ Zugriff auf {device} erlauben?", "Network": "Netzwerk", "Share": "Teilen", "Link copied": "Link kopiert", "People": "Personen", "Install as app": "Als App installieren", "Install “{name}”?": "„{name}“ installieren?", "It opens in its own window, always at its newest version.": "Sie öffnet sich in einem eigenen Fenster, immer in der neuesten Version.", "Install": "Installieren", "In Safari, choose File › Add to Dock.": "Wähle in Safari „Ablage › Zum Dock hinzufügen“.", "Use the app button in the address bar.": "Nutze die App-Taste in der Adressleiste.", "This browser can't install apps. Open the page in Chrome, Edge or Safari.": "Dieser Browser kann keine Apps installieren. Öffne die Seite in Chrome, Edge oder Safari.", "OK": "OK", "Versions": "Versionen", "Version {n}": "Version {n}", "Latest": "Aktuell", "Saved from the page": "Von der Seite gespeichert", "More": "Mehr", "Theme": "Design", "System": "System", "Light": "Hell", "Dark": "Dunkel", "Viewport": "Ansichtsbreite", "Full": "Voll", "View source": "Quellcode anzeigen", "Find in page": "Auf Seite suchen", "Export HTML": "HTML exportieren", "Export ZIP": "ZIP exportieren", "Print": "Drucken", "Rename page…": "Seite umbenennen…", "Rename": "Umbenennen", "Duplicate": "Duplizieren", "Duplicated": "Dupliziert", "Permissions & storage": "Berechtigungen & Speicher", "Storage": "Speicher", "Database": "Datenbank", "Assets": "Dateien", "Clear data": "Daten löschen", "Clear assets": "Dateien löschen", "Copy": "Kopieren", "Copied": "Kopiert", "No matches": "Keine Treffer", "Previous": "Zurück", "Next": "Weiter", "Dictate": "Diktieren", "All": "Alle", "Agents": "Agents", "Filter comments": "Kommentare filtern", "Copy comment link": "Kommentarlink kopieren", "Following {name}": "Folgt {name}", "Follow viewer {name}": "{name} folgen", "Deleted": "Gelöscht", "{n} docs": "{n} Dokumente", "{n} files": "{n} Dateien", "Binary file ({size})": "Binärdatei ({size})", "File too large to preview ({size})": "Datei zu groß für Vorschau ({size})", "Title": "Titel" },
+    ko: { "Comment": "댓글 달기", "Comments": "댓글", "Add comments": "댓글 추가", "Add a comment": "댓글 추가", "Reply": "답글", "Send to {agent}": "{agent}에 보내기", "Choose an agent": "에이전트 선택", "Open": "미해결", "Resolved": "해결됨", "Resolve": "해결", "Reopen": "다시 열기", "Delete": "삭제", "Delete?": "삭제할까요?", "Edit": "편집", "Edited": "편집됨", "Attach image": "이미지 첨부", "Remove image": "이미지 제거", "Mute": "음소거", "Unmute": "음소거 해제", "Allow once": "이번만 허용", "Close": "닫기", "Stop": "중지", "Try again": "다시 시도", "{agent} is working…": "{agent} 작업 중…", "Waiting for {agent}…": "{agent} 기다리는 중…", "{agent} couldn't finish: {error}": "{agent} 작업을 끝내지 못했어요: {error}", "It quit before answering.": "답변하기 전에 종료됐어요.", "No comments yet": "아직 댓글이 없어요", "No resolved comments": "해결된 댓글이 없어요", "Comment on the page": "페이지 전체에 댓글 달기", "You": "나", "The whole page": "페이지 전체", "Couldn't post: {error}": "올리지 못했어요: {error}", "1 reply": "답글 1개", "{n} replies": "답글 {n}개", "magpie can't be reached": "magpie에 연결할 수 없어요", "No agent can take it on this computer": "이 컴퓨터에는 이 일을 맡을 에이전트가 없어요", "Save “{name}”?": "“{name}” 파일을 저장할까요?", "Save": "저장", "Cancel": "취소", "Reading aloud": "소리 내어 읽는 중", "Listening": "듣는 중", "Let “{name}” take dictation?": "“{name}”에 받아쓰기를 허용할까요?", "It gets the words you say, never the sound.": "말한 내용만 전달되고 소리는 전달되지 않아요.", "Allow": "허용", "Don't allow": "허용 안 함", "Ask": "매번 묻기", "Permissions": "권한", "Dictation": "받아쓰기", "Let “{name}” use {server}?": "“{name}”에 {server} 사용을 허용할까요?", "It can run {tools} as you.": "내 권한으로 {tools} 툴을 실행할 수 있어요.", "Let “{name}” read the files in {folder}?": "“{name}”에 {folder} 폴더의 파일 읽기를 허용할까요?", "Files": "파일", "Let “{name}” comment as you?": "“{name}”에 내 이름으로 댓글 달기를 허용할까요?", "Clipboard": "클립보드", "Let “{name}” read your clipboard?": "“{name}”에 클립보드 읽기를 허용할까요?", "Camera": "카메라", "Microphone": "마이크", "Location": "위치 정보", "MIDI": "MIDI 장치", "Motion sensors": "동작 센서", "Screen share": "화면 공유", "Speech recognition": "음성 인식", "Let “{name}” use {device}?": "“{name}”에 {device} 사용을 허용할까요?", "Network": "네트워크", "Share": "공유", "Link copied": "링크 복사됨", "People": "참여자", "Install as app": "앱으로 설치", "Install “{name}”?": "“{name}” 앱을 설치할까요?", "It opens in its own window, always at its newest version.": "전용 창에서 항상 최신 버전으로 열려요.", "Install": "설치", "In Safari, choose File › Add to Dock.": "Safari에서 파일 › Dock에 추가를 선택해 주세요.", "Use the app button in the address bar.": "주소창의 앱 버튼을 사용해 주세요.", "This browser can't install apps. Open the page in Chrome, Edge or Safari.": "이 브라우저에서는 앱을 설치할 수 없어요. Chrome, Edge 또는 Safari에서 페이지를 열어 주세요.", "OK": "확인", "Versions": "버전", "Version {n}": "버전 {n}", "Latest": "최신", "Saved from the page": "페이지에서 저장함", "More": "더 보기", "Theme": "테마", "System": "시스템", "Light": "라이트", "Dark": "다크", "Viewport": "화면 너비", "Full": "전체", "View source": "소스 보기", "Find in page": "페이지에서 찾기", "Export HTML": "HTML 내보내기", "Export ZIP": "ZIP 내보내기", "Print": "인쇄", "Rename page…": "페이지 이름 바꾸기…", "Rename": "이름 바꾸기", "Duplicate": "복제", "Duplicated": "복제됨", "Permissions & storage": "권한 및 저장소", "Storage": "저장소", "Database": "데이터베이스", "Assets": "에셋", "Clear data": "데이터 지우기", "Clear assets": "에셋 지우기", "Copy": "복사", "Copied": "복사됨", "No matches": "결과 없음", "Previous": "이전", "Next": "다음", "Dictate": "음성 입력", "All": "전체", "Agents": "에이전트", "Filter comments": "댓글 필터", "Copy comment link": "댓글 링크 복사", "Following {name}": "{name} 팔로우 중", "Follow viewer {name}": "{name} 팔로우", "Deleted": "삭제됨", "{n} docs": "문서 {n}개", "{n} files": "파일 {n}개", "Binary file ({size})": "바이너리 파일 ({size})", "File too large to preview ({size})": "미리보기에는 파일이 너무 커요 ({size})", "Title": "제목" }
+  };
+  var TAGS = { en: "en", zh: "zh-CN", "zh-TW": "zh-TW", ja: "ja-JP", de: "de-DE", ko: "ko-KR" };
+  function sysLang(s) {
+    s = (s || "").toLowerCase();
+    if (/^zh-(tw|hk|mo|hant)\b/.test(s)) return "zh-TW";
+    return /^(zh|ja|de|ko)/.test(s) ? s.slice(0, 2) : "en";
+  }
+  var lang = C.lang && C.lang !== "system" && TAGS[C.lang] ? C.lang : sysLang(navigator.language);
+  document.documentElement.lang = TAGS[lang];
+  function t(s, vars) {
+    var w = (WORDS[lang] && WORDS[lang][s]) || s;
+    return vars ? w.replace(/\{(\w+)\}/g, function (m, k) { return k in vars ? String(vars[k]) : m; }) : w;
+  }
+  var rtf = window.Intl && Intl.RelativeTimeFormat ? new Intl.RelativeTimeFormat(TAGS[lang], { numeric: "auto", style: "short" }) : null;
+  function ago(iso) {
+    var s = (Date.now() - Date.parse(iso)) / 1000;
+    if (!rtf || !isFinite(s)) return "";
+    if (s < 45) return rtf.format(0, "second");
+    if (s < 3600) return rtf.format(-Math.round(s / 60), "minute");
+    if (s < 86400) return rtf.format(-Math.round(s / 3600), "hour");
+    if (s < 86400 * 30) return rtf.format(-Math.round(s / 86400), "day");
+    return new Date(iso).toLocaleDateString(TAGS[lang]);
+  }
+
+  // -- DOM --------------------------------------------------------------
+  function el(tag, cls, kids) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    (kids || []).forEach(function (k) { if (k != null) e.appendChild(typeof k === "string" ? document.createTextNode(k) : k); });
+    return e;
+  }
+  var SVG = {
+    comment: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 6.5v6M9 9.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    list: '<path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
+    reopen: '<path d="M5 12a7 7 0 1 0 2.1-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M6.5 3.5v4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    close: '<path d="m7 7 10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    edit: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><path d="m4.5 17 5-5 4 4 2.5-2.5 3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    soundOn: '<path d="M4.5 9.5h3.5l4.5-3.8v12.6L8 14.5H4.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    soundOff: '<path d="M4.5 9.5h3.5l4.5-3.8v12.6L8 14.5H4.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m16 9.5 4.5 5M20.5 9.5 16 14.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    chevron: '<path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    install: '<rect x="4" y="4" width="16" height="16" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 8v7.5M8.75 12.25 12 15.5l3.25-3.25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    more: '<circle cx="6" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18" cy="12" r="1.6" fill="currentColor"/>',
+    code: '<path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4M13.5 6l-3 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    search: '<circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.8 15.8 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    download: '<path d="M12 4.5v10.5M8 11.5l4 4 4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    print: '<path d="M7 8V4.5h10V8M7 15.5H5.5A2 2 0 0 1 3.5 13.5v-3a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H17M7 13.5h10v6H7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 15.5h-.5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    mic: '<rect x="9" y="3.5" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    link: '<path d="M10 14l4-4M8.5 10.5l-2 2a3 3 0 0 0 4.2 4.2l2-2M15.5 13.5l2-2a3 3 0 0 0-4.2-4.2l-2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+    shield: '<path d="M12 3.5 5 6.5v5.5c0 4.2 3 7.2 7 8.5 4-1.3 7-4.3 7-8.5V6.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
+    up: '<path d="m7 14 5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+  function icon(name, label, cls) {
+    var b = el("button", cls || "icon");
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    s.innerHTML = SVG[name];
+    b.appendChild(s);
+    return b;
+  }
+  function button(text, cls) {
+    var b = el("button", "btn" + (cls ? " " + cls : ""), [text]);
+    b.type = "button";
+    return b;
+  }
+  var mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  function grow(ta) {
+    ta.addEventListener("input", function () {
+      ta.style.height = "auto";
+      ta.style.height = Math.min(ta.scrollHeight + 1, 200) + "px";
+    });
+  }
+
+  // -- the API ----------------------------------------------------------
+  function api(op, body) {
+    return fetch(C.api + "/comments", { method: "POST", body: JSON.stringify(Object.assign({ t: C.token, op: op }, body || {})), headers: { "Content-Type": "text/plain" }, cache: "no-store" })
+      .then(function (r) {
+        return r.json().catch(function () { return { error: { code: "unavailable", message: "magpie answered " + r.status } }; });
+      }, function () {
+        return { error: { code: "unavailable", message: t("magpie can't be reached") } };
+      })
+      .then(function (j) {
+        if (j && j.error) {
+          var e = new Error(j.error.code === "claude_unavailable" ? t("No agent can take it on this computer") : j.error.message || j.error.code);
+          e.code = j.error.code;
+          throw e;
+        }
+        return j;
+      });
+  }
+
+  // -- state ------------------------------------------------------------
+  var threads = [], versions = [], agent = { can: "no_session" }, me = "", latest = C.version, shown = C.version;
+  var base = C.base || (C.api || "").replace(/[^/]+\/_api$/, "");
+  var mode = false, tab = "open", drawer = null, pop = null, hoverBox = null, dragBox = null, verBtn = null, verMenu = null, verKey = "";
+  var moreBtn = null, moreMenu = null, srcDrawer = null, findBar = null, renamePop = null, followBar = null;
+  var filterAuthor = "all", filterText = "", hashHandled = false;
+  var THEME_KEY = "magpie.artifact." + C.id + ".theme";
+  var curTheme = (function () {
+    try { var s = localStorage.getItem(THEME_KEY); if (s === "light" || s === "dark" || s === "system") return s; } catch (e) {}
+    return C.theme === "light" || C.theme === "dark" ? C.theme : "system";
+  })();
+  var vpWidth = 0;
+  function applyShellTheme(th) {
+    curTheme = th === "light" || th === "dark" ? th : "system";
+    if (curTheme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = curTheme;
+    try {
+      if (curTheme === (C.theme || "system")) localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, curTheme);
+    } catch (e) {}
+    toPage({ type: "theme", theme: curTheme });
+  }
+  function applyViewport(w) {
+    vpWidth = w > 0 ? w : 0;
+    document.body.classList.toggle("vp-framed", vpWidth > 0);
+    frame.style.width = vpWidth > 0 ? Math.min(vpWidth, innerWidth) + "px" : "";
+    drawPins();
+  }
+  function shellAPI(op, body) {
+    return fetch(C.api + "/shell", {
+      method: "POST",
+      body: JSON.stringify(Object.assign({ t: C.token, op: op, version: C.pinned ? C.version : shown }, body || {})),
+      headers: { "Content-Type": "text/plain" },
+      cache: "no-store"
+    }).then(function (r) {
+      if (op === "export") {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error((j && j.error && j.error.message) || ("magpie answered " + r.status)); });
+        var fname = r.headers.get("X-Magpie-Filename") || ("artifact." + ((body && body.format) || "html"));
+        return r.blob().then(function (blob) { return { blob: blob, filename: fname }; });
+      }
+      return r.json().catch(function () { return { error: { code: "unavailable", message: "magpie answered " + r.status } }; }).then(function (j) {
+        if (j && j.error) throw new Error(j.error.message || j.error.code);
+        return j;
+      });
+    });
+  }
+  var placed = {}, pins = {}, pageFollows = false, pageThere = false;
+  // caWant: the page's registration; caOK: the version it is of declares
+  // customAnchors (magpie's word, with the list); caReg: both
+  var caReg = null, caWant = null, caOK = false, caPlaced = {}, hotGen = 0, hotPending = null, hotWait = null;
+  var roomSends = {}, roomSendStates = {};
+  if (curTheme === "light" || curTheme === "dark") document.documentElement.dataset.theme = curTheme;
+  function byId(id) {
+    for (var i = 0; i < threads.length; i++) if (threads[i].id === id) return threads[i];
+    return null;
+  }
+  // loading: the list on its way, so a thread the page has just heard of
+  // is waited for, not called missing
+  var loading = null;
+  function load() {
+    var p = api("list", { version: C.pinned ? C.version : 0 }).then(function (j) {
+      threads = j.threads || [];
+      versions = Array.isArray(j.versions) ? j.versions : [];
+      var top = Math.max(latest, j.version || 0, versions.length ? versions[0].n || 0 : 0);
+      if (top > latest) {
+        latest = top;
+        if (!C.pinned) shown = top;
+      }
+      agent = j.agent || { can: "no_session" };
+      me = j.me || "";
+      caOK = !!j.customAnchors;
+      render();
+      caSettle();
+      if (!hashHandled) { hashHandled = true; openHashComment(); }
+    }, function () {}).then(function () { if (loading === p) loading = null; });
+    loading = p;
+    return p;
+  }
+  // the agents a comment can go to here, the page's own first
+  function sendAgents() {
+    if (agent.can !== "available" || !agent.name) return [];
+    return agent.agents && agent.agents.length ? agent.agents : [{ id: agent.id, name: agent.name }];
+  }
+  function agentName(id) {
+    var as = agent.agents || [];
+    for (var i = 0; i < as.length; i++) if (as[i].id === id) return as[i].name;
+    return agent.id === id && agent.name ? agent.name : id;
+  }
+  // the viewer's last pick on this artifact
+  var PICK = "magpie.artifact." + C.id + ".agent";
+  // who a send goes to: prefer (a thread's agent) if it can take it,
+  // else the viewer's last pick, else the page's own
+  function sendPick(prefer) {
+    var ids = sendAgents().map(function (a) { return a.id; }), kept = null;
+    try { kept = localStorage.getItem(PICK); } catch (e) {}
+    return ids.indexOf(prefer) >= 0 ? prefer : ids.indexOf(kept) >= 0 ? kept : agent.id;
+  }
+  function whoName(c) {
+    if (c.agent) return agentName(c.agent);
+    return !c.author || c.author === me ? t("You") : c.author.slice(0, 8);
+  }
+  function whereOf(th) {
+    return th.label || (th.anchor ? th.anchor.name || "" : "") || t("The whole page");
+  }
+
+  // -- the page's runtime -----------------------------------------------
+  function toPage(m) {
+    m.magpie = MSG;
+    try { frame.contentWindow.postMessage(m, "*"); } catch (e) {}
+  }
+  function sendPins() {
+    var list = [];
+    threads.forEach(function (th) {
+      if (th.anchor && th.anchor.path && (!th.resolved || drawer && tab === "resolved")) list.push({ id: th.id, path: th.anchor.path, x: th.anchor.x, y: th.anchor.y });
+    });
+    toPage({ type: "pins", list: list });
+  }
+  var asks = {}, askN = 0, composeReqs = {};
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    // the page's own frame alone: another window's word is nothing here
+    if (e.source !== frame.contentWindow || !d || d.magpie !== MSG) return;
+    switch (d.type) {
+      case "hello":
+        pageThere = true;
+        pageFollows = !!d.follows;
+        toPage({ type: "hi", grants: grantsOf(), delegated: activeDelegated.slice(), theme: curTheme, followUI: true });
+        drawHWPill();
+        if (hotPending) {
+          var hp = hotPending;
+          hotPending = null;
+          toPage({ type: "hot-restore", gen: hp.gen, from: hp.from, data: hp.data, scroll: hp.scroll, focus: hp.focus });
+        }
+        toPage({ type: "mode", on: mode });
+        sendPins();
+        if (uiHello) sendUIState();
+        break;
+      case "hot-snapshotted":
+        if (hotWait && hotWait.gen === d.gen) hotWait.done(d);
+        break;
+      case "hot-restart":
+        hotReload(latest, d.required === "hard-reload");
+        break;
+      case "placed":
+        placed = d.map || {};
+        drawPins();
+        break;
+      case "ca-reg":
+        caWant = d.on ? d : null;
+        caSettle();
+        if (caWant && !caOK && !loading) load();
+        break;
+      case "ca-placed":
+        caPlaced = d.map || {};
+        drawPins();
+        break;
+      case "ca-compose":
+        var openedCA = openComposer({ anchor: d.anchor, label: d.label, detail: d.detail, at: d.at });
+        if (d.req) toPage({ type: "composed", req: d.req, opened: openedCA });
+        break;
+      case "ca-open": {
+        var fRect = frame.getBoundingClientRect();
+        openCard(d.id, d.at ? { x: fRect.left + d.at.x, y: fRect.top + d.at.y } : null, null, true);
+        break;
+      }
+      case "ca-enter":
+        setMode(true);
+        break;
+      case "ca-exit":
+        setMode(false);
+        break;
+      case "ca-claude-open":
+        openCard(d.id, null, null, true);
+        break;
+      case "ca-claude-stop":
+        api("stop", { thread: d.id, page: true, version: C.pinned ? C.version : 0 }).then(load, function () {});
+        break;
+      case "ca-ui-set":
+        caHandleUISet(d);
+        break;
+      case "hover":
+        drawHover(d.rect);
+        break;
+      case "drag-box":
+        drawDragBox(d.rect);
+        break;
+      case "find-result":
+        updateFindCount(d.current | 0, d.total | 0);
+        break;
+      case "room-peers":
+        drawFollowBar(Array.isArray(d.peers) ? d.peers : [], d.following || null);
+        break;
+      case "compose":
+        if (!mode && !d.req) break;
+        var opened = openComposer({ anchor: d.anchor, label: d.label, quote: d.quote, at: d.at, text: d.text, send: d.send });
+        if (d.req) toPage({ type: "composed", req: d.req, opened: opened });
+        break;
+      case "send":
+        // the page asks to send a comment to the agent: the viewer sees it
+        // in the composer, and sends it or not
+        sendFromPage(d);
+        break;
+      case "room-can-send":
+        (loading || Promise.resolve()).then(function () {
+          toPage({ type: "room-can-sent", req: d.req, can: agent.can === "available" ? "available" : "no_session" });
+        });
+        break;
+      case "room-send":
+        roomSendFromPage(d);
+        break;
+      case "escape":
+        if (saving) saving.done(false);
+        else if (fAsk) fAsk.done("dismissed");
+        else if (cAsk) cAsk.done("dismissed");
+        else if (dAsk) dAsk.done("dismissed");
+        else if (pAsk) pAsk.done("dismissed");
+        else if (devAsk) devAsk.done("dismissed");
+        else if (mAsk) mAsk.done("dismissed");
+        else if (perms) perms.done();
+        else if (pop) closePop();
+        else if (mode) setMode(false);
+        break;
+      case "answer":
+        if (asks[d.id]) asks[d.id](d);
+        break;
+      case "save":
+        askSave(d);
+        break;
+      case "tts-line":
+        readLine(d);
+        break;
+      case "tts-state":
+        drawReading(d.state);
+        if (d.state === "starting" || d.state === "speaking") { soundOn = true; syncSoundBtn(); }
+        break;
+      case "tts-sound-button":
+        setSoundBtn(d);
+        break;
+      case "tts-mute":
+        soundOn = false;
+        syncSoundBtn();
+        break;
+      case "dict-start":
+        startDict(d);
+        break;
+      case "dict-stop":
+        if (dict) stopDict(dict, d.viewer ? "viewer_stopped" : "stopped");
+        break;
+      case "dict-ask":
+        (grantOf() === "prompt" && !dict ? askDictation() : Promise.resolve()).then(function () {
+          toPage({ type: "grants", req: d.req, grants: grantsOf() });
+        });
+        break;
+      case "perms":
+        openPerms(d.req, d.serves || {});
+        break;
+      case "mcp":
+        mcpOp(d);
+        break;
+      case "mcp-cancel":
+        if (mcalls[d.req]) mcalls[d.req].abort();
+        break;
+      case "files":
+        filesOp(d);
+        break;
+      case "comment":
+        commentOp(d);
+        break;
+      case "comments-ask":
+        (cGrantOf() === "prompt" ? askComments() : Promise.resolve()).then(function () {
+          toPage({ type: "grants", req: d.req, grants: grantsOf() });
+        });
+        break;
+      case "files-ask":
+        filesAskFor().then(function () {
+          toPage({ type: "grants", req: d.req, grants: grantsOf() });
+        });
+        break;
+      case "mcp-ask":
+        mcpAskFor(d.servers).then(function () {
+          toPage({ type: "grants", req: d.req, grants: grantsOf() });
+        });
+        break;
+      case "paste-ask":
+        (pGrantOf() === "prompt" ? askPaste() : Promise.resolve()).then(function () {
+          toPage({ type: "grants", req: d.req, grants: grantsOf() });
+        });
+        break;
+      case "paste-read":
+        pasteOp(d);
+        break;
+      case "dev-ask":
+        devAskFor(Array.isArray(d.devices) ? d.devices : []).then(function (newlyGranted) {
+          toPage({ type: "grants", req: d.req, grants: grantsOf(), delegated: activeDelegated.slice() });
+          if (newlyGranted) {
+            syncFrameAllow();
+            drawHWPill();
+            setTimeout(function () { hotReload(shown, false, shown); }, 40);
+          }
+        });
+        break;
+      case "ui-hello":
+        uiHello = true;
+        sendUIState();
+        break;
+      case "ui-action":
+        handleUIAction(d);
+        break;
+    }
+  });
+  frame.addEventListener("load", function () {
+    pageThere = false;
+    drawReading("idle");
+    if (soundBtn) { soundBtn.remove(); soundBtn = null; }
+    caReg = caWant = null;
+    caPlaced = {};
+    // the page that asked is gone: so is its dictation
+    if (dict) endDict(dict, "hidden");
+    // and its MCP calls, and the question it asked
+    Object.keys(mcalls).forEach(function (k) { mcalls[k].abort(); });
+    if (mAsk) mAsk.done("dismissed");
+    if (fAsk) fAsk.done("dismissed");
+    if (cAsk) cAsk.done("dismissed");
+    if (pAsk) pAsk.done("dismissed");
+    if (devAsk) devAsk.done("dismissed");
+    if (perms) perms.done();
+    placed = {};
+    drawPins();
+  });
+
+  // -- hot reload handoff -----------------------------------------------
+  // openAgain opens the page afresh. At an address with a #part, setting
+  // src only scrolls there: the page would run on, with the version and
+  // the devices it was opened with. There the frame is put in again, which
+  // opens it with what it is allowed now; elsewhere src does, and the page
+  // shows until the next one does.
+  function openAgain() {
+    var up = frame.parentNode, next = frame.nextSibling, part = location.hash;
+    if (part) up.removeChild(frame);
+    frame.src = C.src + part;
+    if (part) up.insertBefore(frame, next);
+  }
+  function hotReload(newVer, hard, prevVer) {
+    if (hard || !pageThere) {
+      hotPending = null;
+      openAgain();
+      return;
+    }
+    if (!prevVer) prevVer = shown;
+    var gen = ++hotGen;
+    var finished = false;
+    var go = function (snap) {
+      if (finished) return;
+      finished = true;
+      if (hotWait && hotWait.gen === gen) hotWait = null;
+      if (snap) {
+        hotPending = {
+          gen: gen,
+          from: { ver: String(prevVer), handoff: snap.handoff || "empty" },
+          data: snap.data || {},
+          scroll: snap.scroll || null,
+          focus: snap.focus || null
+        };
+      }
+      openAgain();
+    };
+    var timer = setTimeout(function () { go({ handoff: "snapshot_timeout", data: {} }); }, 900);
+    hotWait = { gen: gen, done: function (d) { clearTimeout(timer); go(d); } };
+    toPage({ type: "hot-snapshot", gen: gen, fromVer: String(prevVer), toVer: String(newVer), timeoutMs: 800 });
+  }
+
+  // -- customAnchors / comments.ui bridge -------------------------------
+  // the threads' ids, anchors and counts go only to a page whose version
+  // declares customAnchors: any page can post what the runtime does
+  function caSettle() {
+    var reg = caOK ? caWant : null;
+    if (reg === caReg) return;
+    caReg = reg;
+    if (!reg) { caPlaced = {}; drawPins(); return; }
+    caSendThreads();
+    caSendUI();
+  }
+  function caSendThreads() {
+    if (!caReg) return;
+    var list = threads.map(function (th) {
+      var anc = th.anchor ? (th.anchor.name || th.anchor.path || "") : "";
+      return { id: th.id, anchor: anc, resolved: !!th.resolved, active: !!(pop && pop.thread === th.id) };
+    });
+    toPage({ type: "ca-threads", threads: list });
+    if (caReg.claude) {
+      threads.forEach(function (th) {
+        if (!th.run) return;
+        toPage({ type: "ca-claude", info: { id: th.id, state: th.run.state === "waiting" ? "queued" : th.run.state, canOpen: true, canStop: th.run.state === "working" || th.run.state === "waiting" } });
+      });
+    }
+  }
+  function buildUIState() {
+    var cm = {};
+    threads.forEach(function (th) {
+      var anc = th.anchor ? (th.anchor.name || th.anchor.path || "") : "";
+      var open = !!(pop && pop.thread === th.id);
+      cm[th.id] = {
+        anchor: anc, resolved: !!th.resolved,
+        display: open ? { type: "card", expanded: true } : { type: "pin" },
+        hovered: false, messageCount: th.comments ? th.comments.length : 1,
+        claude: th.run && (th.run.state === "working" || th.run.state === "waiting") ? { state: th.run.state === "waiting" ? "queued" : "working" } : undefined
+      };
+    });
+    var comp = pop && pop.composer ? { anchor: pop.anchorName || "", sendToClaude: agent.can === "available" } : null;
+    return { comments: cm, composer: comp };
+  }
+  function caSendUI() {
+    if (!caReg || !caReg.ui) return;
+    toPage({ type: "ca-ui", state: buildUIState() });
+  }
+  function caHandleUISet(d) {
+    var p = d.patch || {}, landed = false;
+    if (p.comments && typeof p.comments === "object") {
+      Object.keys(p.comments).forEach(function (id) {
+        var disp = p.comments[id] && p.comments[id].display;
+        if (disp && disp.type === "card") openCard(id, null, null, true);
+        else if ((disp === null || (disp && disp.type === "pin")) && pop && pop.thread === id) closePop();
+      });
+    }
+    if (p.composer === null) {
+      if (pop && pop.composer) closePop();
+    } else if (p.composer && typeof p.composer === "object") {
+      openComposer({ anchor: p.composer.anchor, at: p.composer.at, label: p.composer.label, detail: p.composer.detail });
+    }
+    if (p.focus && typeof p.focus === "object") {
+      if (pop && pop.thread === p.focus.id) {
+        var ta = pop.node.querySelector("textarea");
+        if (p.focus.on === "reply" && ta) { ta.focus(); landed = true; }
+        else { pop.node.focus(); landed = true; }
+      }
+    }
+    toPage({ type: "ca-ui-done", req: d.req, state: buildUIState(), landed: landed });
+  }
+
+  // ask the page's onSendToClaude listeners first (up to 130s)
+  function askPage(req) {
+    if (!pageThere) return Promise.resolve({ handled: false });
+    var id = ++askN;
+    return new Promise(function (res) {
+      var timer = setTimeout(function () { delete asks[id]; toPage({ type: "abort", id: id }); res({ handled: false }); }, 130000);
+      asks[id] = function (d) { clearTimeout(timer); delete asks[id]; res({ handled: !!d.handled, reply: d.reply }); };
+      toPage({ type: "ask", id: id, text: req.text, anchor: req.anchor, label: req.label });
+    });
+  }
+
+  // -- comment mode -----------------------------------------------------
+  function setMode(on) {
+    if (on === mode) return;
+    if (!on && pop && pop.dirty && pop.dirty()) return;
+    mode = on;
+    if (on) closeVerMenu();
+    else { drawHover(null); if (pop && pop.composer) closePop(); }
+    toPage({ type: "mode", on: on });
+    render();
+  }
+  function drawHover(r) {
+    if (!r || !mode || pop) {
+      if (hoverBox) { hoverBox.remove(); hoverBox = null; }
+      return;
+    }
+    if (!hoverBox) { hoverBox = el("div", "hover noev"); ui.insertBefore(hoverBox, ui.firstChild); }
+    var f = frame.getBoundingClientRect();
+    hoverBox.style.left = f.left + r.x - 2 + "px";
+    hoverBox.style.top = f.top + r.y - 2 + "px";
+    hoverBox.style.width = r.w + 4 + "px";
+    hoverBox.style.height = r.h + 4 + "px";
+  }
+  function drawDragBox(r) {
+    if (!r || !mode) {
+      if (dragBox) { dragBox.remove(); dragBox = null; }
+      return;
+    }
+    if (!dragBox) { dragBox = el("div", "dragbox noev"); ui.insertBefore(dragBox, ui.firstChild); }
+    var f = frame.getBoundingClientRect();
+    dragBox.style.left = f.left + r.x + "px";
+    dragBox.style.top = f.top + r.y + "px";
+    dragBox.style.width = r.w + "px";
+    dragBox.style.height = r.h + "px";
+  }
+
+  // -- pins -------------------------------------------------------------
+  function drawPins() {
+    var f = frame.getBoundingClientRect(), n = 0, seen = {};
+    threads.forEach(function (th) {
+      if (!th.anchor || (!th.anchor.path && !th.anchor.name)) return;
+      n++;
+      var at = (caReg && caPlaced[th.id]) || placed[th.id];
+      if (!at || (th.resolved && !(drawer && tab === "resolved"))) return;
+      if (caReg && !mode && !caReg.pinsOutsideMode && !(pop && pop.thread === th.id)) return;
+      seen[th.id] = true;
+      var p = pins[th.id];
+      if (!p) {
+        p = pins[th.id] = el("button", "pin");
+        p.type = "button";
+        p.addEventListener("click", function () { openCard(th.id); });
+        ui.insertBefore(p, ui.firstChild);
+      }
+      var cur = byId(th.id);
+      p.textContent = String(n);
+      p.setAttribute("aria-label", whereOf(cur));
+      p.title = cur.comments && cur.comments[0] ? cur.comments[0].text.slice(0, 80) : "";
+      p.classList.toggle("resolved", !!cur.resolved);
+      p.classList.toggle("working", !!(cur.run && (cur.run.state === "working" || cur.run.state === "waiting")));
+      p.classList.toggle("open", !!(pop && pop.thread === th.id));
+      var x = f.left + at.x, y = f.top + at.y;
+      // a pin shows while its anchor is in the frame, and stays inside it:
+      // it hangs 26px above its tip, so near the top edge it drops to fit
+      var off = x < f.left - 4 || y < f.top - 4 || x > f.right + 4 || y > f.bottom + 4;
+      p.style.display = off ? "none" : "";
+      p.style.left = Math.min(x - 4, f.right - 28) + "px";
+      p.style.top = Math.min(Math.max(y + 4, f.top + 28), f.bottom) + "px";
+    });
+    Object.keys(pins).forEach(function (id) {
+      if (!seen[id]) { pins[id].remove(); delete pins[id]; }
+    });
+  }
+
+  // -- popovers ---------------------------------------------------------
+  // the microphone in use, and the box it writes in: it stops listening when
+  // that box goes, since nothing would show that it still does
+  var mic = null;
+  function stopMic(within) {
+    if (!mic || within && !within.contains(mic.at)) return;
+    var m = mic;
+    mic = null;
+    try { m.rec.abort(); } catch (e) {}
+    // an engine may say no end after an abort
+    if (m.rec.onend) m.rec.onend();
+  }
+  function closePop() {
+    if (!pop) return;
+    var p = pop;
+    pop = null;
+    stopMic(p.node);
+    p.node.classList.remove("in");
+    setTimeout(function () { p.node.remove(); }, 120);
+    if (p.onClose) p.onClose();
+    if (caReg && p.composer) toPage({ type: "ca-composing", on: false });
+    if (caReg && caReg.ui) caSendUI();
+    drawPins();
+  }
+  // place node near point (x, y) in the window, inside it
+  function place(node, x, y) {
+    ui.appendChild(node);
+    var w = node.offsetWidth, h = node.offsetHeight, W = innerWidth, H = innerHeight;
+    var left = x + 14, top = y - 20;
+    if (left + w > W - 12) left = Math.max(12, x - w - 14);
+    if (top + h > H - 12) top = Math.max(12, H - h - 12);
+    if (top < 12) top = 12;
+    node.style.left = left + "px";
+    node.style.top = top + "px";
+    node.style.transformOrigin = (left > x ? "0 " : "100% ") + Math.max(0, Math.min(h, y - top)) + "px";
+    requestAnimationFrame(function () { node.classList.add("in"); });
+  }
+  // how long a question, or a composer the page opened, waits before its
+  // buttons take a click: a click meant for the page, under where it
+  // appears, answers nothing
+  var ARM = 400;
+  function holdClicks(node) {
+    var until = Date.now() + ARM;
+    node.addEventListener("click", function (e) {
+      if (Date.now() < until) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  }
+  function composerBox(opts) {
+    // opts: placeholder, submit(text, agent: who it goes to, or false)
+    // -> Promise, onEsc, agent: who a send goes to first
+    var ta = el("textarea");
+    ta.placeholder = opts.placeholder;
+    ta.rows = 1;
+    grow(ta);
+    var err = el("div", "err");
+    var go = button(opts.submitWord, "primary"), send = null, more = null, sendBox = null, menu = null;
+    var agents = sendAgents(), to = agents.length ? sendPick(opts.agent) : "";
+    if (agents.length) sendBox = send = button(t("Send to {agent}", { agent: agentName(to) }));
+    // another agent: picked from the menu beside the button, which sends
+    // to the one picked last
+    if (agents.length > 1) {
+      more = icon("chevron", t("Choose an agent"), "btn more");
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      sendBox = el("span", "split", [send, more]);
+      more.addEventListener("click", function () { if (menu) closeMenu(true); else openMenu(); });
+    }
+    var row = el("div", "row", [err, sendBox, go]);
+    var attached = [], imgsWrap = null, imgInput = null;
+    if (opts.images) {
+      imgsWrap = el("div", "cimgs");
+      imgInput = el("input");
+      imgInput.type = "file";
+      imgInput.accept = "image/jpeg,image/png,image/webp,image/gif";
+      imgInput.multiple = true;
+      imgInput.style.display = "none";
+      var imgBtn = icon("image", t("Attach image"));
+      imgBtn.addEventListener("click", function () { imgInput.click(); });
+      row.insertBefore(imgBtn, err);
+      row.appendChild(imgInput);
+      var drawImgs = function () {
+        imgsWrap.textContent = "";
+        imgsWrap.style.display = attached.length ? "" : "none";
+        attached.forEach(function (id, idx) {
+          var im = el("img");
+          im.src = C.api + "/comment-image/" + encodeURIComponent(id) + "?t=" + encodeURIComponent(C.token);
+          var rm = el("button", "", ["×"]);
+          rm.type = "button";
+          rm.setAttribute("aria-label", t("Remove image"));
+          rm.addEventListener("click", function () { attached.splice(idx, 1); drawImgs(); });
+          imgsWrap.appendChild(el("div", "cimg", [im, rm]));
+        });
+      };
+      var uploadImg = function (file) {
+        if (!file || attached.length >= 4) return;
+        if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) return;
+        fetch(C.api + "/comment-image", { method: "POST", body: file, headers: { "Content-Type": file.type, "X-Magpie-Token": C.token }, cache: "no-store" })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j && j.id && attached.length < 4) { attached.push(j.id); drawImgs(); }
+            else if (j && j.error) err.textContent = j.error.message || j.error.code;
+          }, function () {});
+      };
+      imgInput.addEventListener("change", function () {
+        Array.prototype.slice.call(imgInput.files || []).forEach(uploadImg);
+        imgInput.value = "";
+      });
+      ta.addEventListener("paste", function (e) {
+        var items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].kind === "file" && /^image\/(jpeg|png|webp|gif)$/.test(items[i].type)) {
+            uploadImg(items[i].getAsFile());
+          }
+        }
+      });
+      drawImgs();
+    }
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      var rec = null;
+      var micBtn = icon("mic", t("Dictate"));
+      micBtn.addEventListener("click", function () {
+        if (rec) { try { rec.stop(); } catch (e) {} return; }
+        stopMic();
+        try {
+          var r = new SR();
+          r.lang = TAGS[lang] || "en";
+          r.interimResults = false;
+          r.continuous = false;
+          rec = r;
+          mic = { rec: r, at: ta };
+          micBtn.classList.add("rec");
+          r.onresult = function (ev) {
+            if (rec !== r) return;
+            var said = "";
+            for (var i = ev.resultIndex; i < ev.results.length; i++) {
+              if (ev.results[i].isFinal && ev.results[i][0]) said += ev.results[i][0].transcript;
+            }
+            if (said.trim()) {
+              ta.value = (ta.value ? ta.value.trimEnd() + " " : "") + said.trim();
+              ta.dispatchEvent(new Event("input"));
+              ta.focus();
+            }
+          };
+          r.onend = r.onerror = function () {
+            if (mic && mic.rec === r) mic = null;
+            if (rec !== r) return;
+            rec = null;
+            micBtn.classList.remove("rec");
+          };
+          r.start();
+        } catch (e) { rec = mic = null; micBtn.classList.remove("rec"); }
+      });
+      row.insertBefore(micBtn, row.firstChild);
+    }
+    var box = el("div", "compose", [ta, imgsWrap, row]);
+    function pick(id) {
+      to = id;
+      send.textContent = t("Send to {agent}", { agent: agentName(id) });
+      try { localStorage.setItem(PICK, id); } catch (e) {}
+    }
+    function outside(e) { if (menu && !menu.contains(e.target) && !more.contains(e.target)) closeMenu(); }
+    function lost() { closeMenu(); }
+    function closeMenu(focus) {
+      if (!menu) return;
+      menu.remove();
+      menu = null;
+      more.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", outside, true);
+      removeEventListener("blur", lost);
+      if (focus) more.focus();
+    }
+    function openMenu() {
+      menu = el("div", "menu");
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", t("Choose an agent"));
+      var items = agents.map(function (a) {
+        var tick = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        tick.setAttribute("viewBox", "0 0 24 24");
+        tick.setAttribute("aria-hidden", "true");
+        tick.setAttribute("class", "tick");
+        if (a.id === to) tick.innerHTML = SVG.check;
+        var it = el("button", "mi", [tick, el("span", null, [a.name])]);
+        it.type = "button";
+        it.tabIndex = -1;
+        it.setAttribute("role", "menuitemradio");
+        it.setAttribute("aria-checked", String(a.id === to));
+        it.addEventListener("click", function () { pick(a.id); closeMenu(true); });
+        menu.appendChild(it);
+        return it;
+      });
+      menu.addEventListener("keydown", function (e) {
+        var i = items.indexOf(document.activeElement), n = items.length;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          i = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+          items[i].focus();
+        } else if (e.key === "Escape") {
+          // the menu only: the composer stays open
+          e.preventDefault();
+          closeMenu(true);
+        } else if (e.key === "Tab") {
+          closeMenu();
+        }
+      });
+      box.appendChild(menu);
+      // under the button when it fits, else over it; right edges aligned,
+      // growing from the button
+      var r = sendBox.getBoundingClientRect(), h = menu.offsetHeight, below = r.bottom + 4 + h <= innerHeight - 8 || r.top - 4 - h < 8;
+      menu.style.right = Math.max(8, innerWidth - r.right) + "px";
+      if (below) menu.style.top = r.bottom + 4 + "px";
+      else menu.style.bottom = innerHeight - r.top + 4 + "px";
+      menu.style.transformOrigin = "100% " + (below ? "0" : "100%");
+      more.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", outside, true);
+      addEventListener("blur", lost);
+      requestAnimationFrame(function () { if (menu) menu.classList.add("in"); });
+      (items[agents.map(function (a) { return a.id; }).indexOf(to)] || items[0]).focus();
+    }
+    // held: just opened by the page's word, nothing posts yet (a click or
+    // a key the viewer meant for the page lands here otherwise)
+    var busy = false, held = 0;
+    function sync() {
+      var empty = !ta.value.trim();
+      go.disabled = empty || busy || !!held;
+      if (send) send.disabled = empty || busy || !!held;
+      if (more) more.disabled = busy || !!held;
+    }
+    function submit(toAgent) {
+      var text = ta.value.trim();
+      if (!text || busy || held) return;
+      busy = true;
+      sync();
+      err.textContent = "";
+      closeMenu();
+      opts.submit(text, toAgent && to, attached.slice()).then(function () {
+        busy = false;
+        ta.value = "";
+        if (attached.length) { attached.length = 0; if (imgsWrap) { imgsWrap.textContent = ""; imgsWrap.style.display = "none"; } }
+        sync();
+      }, function (e) {
+        busy = false;
+        sync();
+        err.textContent = t("Couldn't post: {error}", { error: e.message });
+      });
+    }
+    ta.addEventListener("input", sync);
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (mac ? e.metaKey : e.ctrlKey)) {
+        e.preventDefault();
+        submit(!!e.shiftKey && !!send);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (opts.onEsc) opts.onEsc();
+      }
+    });
+    go.addEventListener("click", function () { submit(false); });
+    if (send) send.addEventListener("click", function () { submit(true); });
+    if (opts.title) {
+      if (send) send.title = (mac ? "⌘⇧↩" : "Ctrl+Shift+Enter");
+      go.title = (mac ? "⌘↩" : "Ctrl+Enter");
+    }
+    sync();
+    return {
+      node: box, ta: ta, set: function (v) { ta.value = v; ta.dispatchEvent(new Event("input")); }, send: send,
+      hold: function () {
+        clearTimeout(held);
+        held = setTimeout(function () { held = 0; sync(); }, ARM);
+        sync();
+      }
+    };
+  }
+
+  // a new thread at an anchor (null: the whole page)
+  function openComposer(o) {
+    if (pop && pop.dirty && pop.dirty()) return false;
+    closePop();
+    drawHover(null);
+    var f = frame.getBoundingClientRect();
+    var x = o.at ? f.left + o.at.x : innerWidth / 2, y = o.at ? f.top + o.at.y : innerHeight / 3;
+    var node = el("div", "pop");
+    node.setAttribute("role", "dialog");
+    var close = icon("close", t("Close"));
+    node.appendChild(el("div", "head", [el("div", "where", [o.label || t("The whole page")]), close]));
+    if (o.quote) node.appendChild(el("div", "quote", [o.quote]));
+    var c = composerBox({
+      placeholder: t("Add a comment"), submitWord: t("Comment"), title: true, images: true,
+      onEsc: function () { closePop(); },
+      // closed once the thread is made, not once the list is back: the
+      // page may ask again at once
+      submit: function (text, toAgent, imgs) { return startThread(o, text, toAgent, function () { if (pop && pop.node === node) closePop(); }, imgs); }
+    });
+    node.appendChild(c.node);
+    close.addEventListener("click", closePop);
+    pop = { node: node, composer: true, anchorName: o.anchor ? (o.anchor.name || o.anchor.path || "") : "", dirty: function () { return !!c.ta.value.trim(); }, onClose: o.onClose };
+    if (caReg) toPage({ type: "ca-composing", on: true });
+    if (caReg && caReg.ui) caSendUI();
+    place(node, x, y);
+    if (o.text) c.set(o.text);
+    // every composer here is opened by the page's word: the viewer reads
+    // it before anything posts, and a key goes to the text, never to Send
+    c.hold();
+    c.ta.focus();
+    return true;
+  }
+  // made: called once the thread is, after o.done (a composer closed
+  // first would tell the page it wasn't sent)
+  function startThread(o, text, toAgent, made, imgs) {
+    var body = { anchor: o.anchor || null, label: o.label || "", detail: o.detail || "", quote: o.quote || "", text: text, version: latest };
+    if (imgs && imgs.length) body.images = imgs;
+    var go = function () {
+      return api("create", Object.assign({ send: !!toAgent, agent: toAgent || "" }, body)).then(function (j) {
+        if (o.done) o.done(j, toAgent);
+        if (made) made();
+        return load();
+      });
+    };
+    if (!toAgent) return go();
+    return askPage({ text: text, anchor: o.anchor ? o.anchor.path : null, label: o.label }).then(function (a) {
+      if (!a.handled) return go();
+      // the page did it: a plain comment, and its line beside it
+      toAgent = false;
+      return go().then(function () { if (a.reply) flash(a.reply); });
+    });
+  }
+  function flash(text) {
+    var n = el("div", "pop in noev", [el("div", "compose", [String(text).slice(0, 500)])]);
+    n.style.left = "50%";
+    n.style.bottom = "64px";
+    n.style.transform = "translateX(-50%)";
+    ui.appendChild(n);
+    setTimeout(function () { n.remove(); }, 4000);
+  }
+
+  // -- downloads --------------------------------------------------------
+  // a file the page offers: the viewer is asked here, at magpie's origin,
+  // one file at a time, and it is saved only on their Save. The page's
+  // word is checked again: it may post without its runtime.
+  var EXTS = /\.(gif|png|jpe?g|webp|mp4|webm|txt|json|md|docx|pptx|epub|csv|ics|ttf|html|svg|pdf|xlsx|zip|fig)$/i, MAXSAVE = 64 << 20;
+  var saving = null;
+  function sizeOf(n) {
+    var u = n < 1024 ? ["byte", n] : n < 1048576 ? ["kilobyte", n / 1024] : ["megabyte", n / 1048576];
+    try { return new Intl.NumberFormat(TAGS[lang], { style: "unit", unit: u[0], unitDisplay: "short", maximumFractionDigits: u[0] === "byte" ? 0 : 1 }).format(u[1]); } catch (e) { return Math.round(u[1]) + " " + u[0]; }
+  }
+  function askSave(d) {
+    var answer = function (a) { a.type = "saved"; a.req = d.req; toPage(a); };
+    var name = typeof d.filename === "string" ? d.filename : "";
+    if (!(d.blob instanceof Blob) || !d.blob.size || !name || name.length > 240 || /[\/\\\u0000-\u001f\u007f]/.test(name) || /^\./.test(name) || !EXTS.test(name)) return answer({ error: "bad_request" });
+    if (d.blob.size > MAXSAVE) return answer({ error: "too_large" });
+    if (saving) return answer({ error: "rate_limited" });
+    confirmSave(name, d.blob.size).then(function (ok) {
+      if (!ok) return answer({ error: "declined" });
+      hand(d.blob, name);
+      answer({ status: "saved" });
+    });
+  }
+  // the viewer is asked to save a file of this name and size: true on Save
+  function confirmSave(name, size) {
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Save “{name}”?", { name: name })]);
+    q.id = "save-q";
+    node.setAttribute("aria-labelledby", "save-q");
+    var no = button(t("Cancel")), yes = button(t("Save"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "size", [sizeOf(size)]));
+    node.appendChild(el("div", "acts", [no, yes]));
+    // a click already on its way when the prompt appears doesn't count
+    yes.disabled = no.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done(false); }, 60000);
+    var mine = {};
+    var p = new Promise(function (res) {
+      mine.done = function (ok) {
+        if (saving !== mine) return;
+        saving = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        res(ok);
+      };
+    });
+    saving = mine;
+    no.addEventListener("click", function () { mine.done(false); });
+    yes.addEventListener("click", function () { mine.done(true); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return p;
+  }
+  // the bytes handed to the viewer's device as a file: never a page of
+  // magpie's origin that could be opened
+  function hand(blob, name) {
+    var url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+    var a = el("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  // -- reading aloud ----------------------------------------------------
+  // the page's tts: each line's audio is asked for here, with the shell's
+  // token, and handed to the page to play; while it reads, a Stop sits
+  // at the bottom, and Escape stops it too
+  var readingBar = null, soundBtn = null, soundOn = true;
+  function readLine(d) {
+    var answer = function (a) { a.type = "tts-audio"; a.req = d.req; toPage(a); };
+    if (typeof d.text !== "string" || typeof d.voice !== "string") return answer({ error: "upstream_error" });
+    var body = { t: C.token, text: d.text, voice: d.voice, version: C.pinned ? C.version : 0 };
+    if (typeof d.language === "string" && d.language) body.language = d.language;
+    fetch(C.api + "/tts", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "text/plain" }, cache: "no-store" })
+      .then(function (r) {
+        if (r.ok) return r.blob().then(function (b) { answer({ blob: b }); });
+        var after = parseFloat(r.headers.get("Retry-After") || "");
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          var e = (j && j.error) || {};
+          var a = { error: e.code || "upstream_error", message: e.message || "" };
+          if (isFinite(after) && after > 0) a.retryAfterMs = after * 1000;
+          answer(a);
+        });
+      }, function () { answer({ error: "unavailable", message: t("magpie can't be reached") }); });
+  }
+  function syncSoundBtn() {
+    if (!soundBtn) return;
+    soundBtn.setAttribute("aria-pressed", String(!soundOn));
+    var lbl = soundOn ? t("Mute") : t("Unmute");
+    soundBtn.title = lbl;
+    soundBtn.setAttribute("aria-label", lbl);
+    var s = soundBtn.querySelector("svg");
+    if (s) s.innerHTML = soundOn ? SVG.soundOn : SVG.soundOff;
+  }
+  function setSoundBtn(d) {
+    var r = d.rect;
+    if (!r || !(r.w > 0 && r.h > 0)) {
+      if (soundBtn) { soundBtn.remove(); soundBtn = null; }
+      if (d.req) toPage({ type: "tts-sound-done", req: d.req, drawn: false });
+      toPage({ type: "tts-sound", drawn: false, on: soundOn });
+      return;
+    }
+    if (!soundBtn) {
+      soundBtn = icon(soundOn ? "soundOn" : "soundOff", soundOn ? t("Mute") : t("Unmute"), "soundbtn");
+      soundBtn.addEventListener("click", function () {
+        soundOn = !soundOn;
+        if (!soundOn) toPage({ type: "tts-stop" });
+        syncSoundBtn();
+        toPage({ type: "tts-sound", drawn: true, on: soundOn });
+      });
+      // under all the shell draws: the page says where it goes, and a
+      // question or the bar is never covered by it
+      ui.insertBefore(soundBtn, ui.firstChild);
+    }
+    var f = frame.getBoundingClientRect();
+    // inside the page, whatever it says
+    var x0 = Math.min(Math.max(+r.x || 0, 0), f.width), y0 = Math.min(Math.max(+r.y || 0, 0), f.height);
+    var x1 = Math.min(Math.max((+r.x || 0) + +r.w, x0), f.width), y1 = Math.min(Math.max((+r.y || 0) + +r.h, y0), f.height);
+    soundBtn.style.left = f.left + x0 + "px";
+    soundBtn.style.top = f.top + y0 + "px";
+    soundBtn.style.width = x1 - x0 + "px";
+    soundBtn.style.height = y1 - y0 + "px";
+    soundBtn.style.display = x1 > x0 && y1 > y0 ? "" : "none";
+    soundBtn.classList.toggle("light", r.tone === "light");
+    soundBtn.classList.toggle("dark", r.tone === "dark");
+    syncSoundBtn();
+    if (d.req) toPage({ type: "tts-sound-done", req: d.req, drawn: true });
+    toPage({ type: "tts-sound", drawn: true, on: soundOn });
+  }
+  function drawReading(state) {
+    var on = state === "starting" || state === "speaking" || state === "paused";
+    if (on && !readingBar) {
+      var stop = button(t("Stop"));
+      stop.addEventListener("click", function () { toPage({ type: "tts-stop" }); });
+      readingBar = el("div", "reading", [el("span", "dot"), el("span", "what", [t("Reading aloud")]), stop]);
+      readingBar.setAttribute("role", "status");
+      ui.appendChild(readingBar);
+      readingBar.getBoundingClientRect();
+      readingBar.classList.add("in");
+    } else if (!on && readingBar) {
+      var gone = readingBar;
+      readingBar = null;
+      gone.classList.remove("in");
+      setTimeout(function () { gone.remove(); }, 120);
+    }
+    if (readingBar) readingBar.classList.toggle("paused", state === "paused");
+  }
+
+  // -- dictation --------------------------------------------------------
+  // the viewer's speech as text for the page. Asked once for each
+  // artifact (kept here, at magpie's origin, until the viewer changes it
+  // in Permissions), the microphone is opened here, never in the page;
+  // while it is open, Listening and a Stop sit at the bottom. The
+  // recording is cut at each pause into phrases, each sent to magpie with
+  // the shell's token, and the page gets only their words: a guess while
+  // a phrase goes on, the settled text once it ends.
+  var GRANT = "magpie.artifact." + C.id + ".dictation";
+  var DMAX = 60 * 60 * 1000, PHRASE_MAX = 30000, QUIET = 800, GUESS_EVERY = 2500;
+  var dict = null, dAsk = null, listenBar = null;
+  function grantOf() {
+    try { return localStorage.getItem(GRANT) || "prompt"; } catch (e) { return "prompt"; }
+  }
+  function setGrant(g) {
+    try { if (g === "prompt") localStorage.removeItem(GRANT); else localStorage.setItem(GRANT, g); } catch (e) {}
+    toPage({ type: "grants", grants: grantsOf() });
+  }
+  // the question: "granted", "denied", or "dismissed" when closed unanswered
+  function askDictation() {
+    if (dAsk) return dAsk.p;
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Let “{name}” take dictation?", { name: C.title || "" })]);
+    q.id = "dict-q";
+    node.setAttribute("aria-labelledby", "dict-q");
+    var no = button(t("Don't allow")), yes = button(t("Allow"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "size", [t("It gets the words you say, never the sound.")]));
+    node.appendChild(el("div", "acts", [no, yes]));
+    yes.disabled = no.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+    var mine = { node: node };
+    mine.p = new Promise(function (res) {
+      mine.done = function (a) {
+        if (dAsk !== mine) return;
+        dAsk = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        if (a !== "dismissed") setGrant(a);
+        res(a);
+      };
+    });
+    dAsk = mine;
+    no.addEventListener("click", function () { mine.done("denied"); });
+    yes.addEventListener("click", function () { mine.done("granted"); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return mine.p;
+  }
+  function dState(st, reason, message) {
+    var m = { type: "dict-state", state: st };
+    if (reason) m.reason = reason;
+    if (message) m.message = message;
+    toPage(m);
+    drawListening(st);
+  }
+  function recType() {
+    var c = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+    for (var i = 0; i < c.length; i++) if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c[i])) return c[i];
+    return "";
+  }
+  // a piece of recording to magpie: {text} or {error, message}
+  function hear(s, blob) {
+    var h = { "Content-Type": (blob.type || s.mime || "audio/webm").split(";")[0], "X-Magpie-Token": C.token, "X-Magpie-Version": String(C.pinned ? C.version : 0) };
+    if (s.lang) h["X-Magpie-Language"] = s.lang;
+    return fetch(C.api + "/dictation", { method: "POST", body: blob, headers: h, cache: "no-store" }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.ok && j && typeof j.text === "string") return { text: j.text.trim() };
+        var e = (j && j.error) || {};
+        var code = r.status === 429 ? "rate_limited" : { not_granted: 1, unavailable: 1, rate_limited: 1 }[e.code] ? e.code : "upstream_error";
+        return { error: code, message: typeof e.message === "string" ? e.message : "" };
+      });
+    }, function () { return { error: "upstream_error", message: t("magpie can't be reached") }; });
+  }
+  function phrase(s) {
+    var rec = new MediaRecorder(s.stream, s.mime ? { mimeType: s.mime } : undefined);
+    var p = { rec: rec, chunks: [], at: Date.now(), voiced: !s.an, guessing: false, guessAt: 0 };
+    rec.ondataavailable = function (e) { if (e.data && e.data.size) p.chunks.push(e.data); };
+    rec.onstop = function () { if (p.stopped) p.stopped(); };
+    rec.start(500);
+    s.phrase = p;
+  }
+  // a phrase ends: the next starts at once (unless it was the last), and
+  // its words go to the page in the order the phrases were said
+  function cut(s, last) {
+    var p = s.phrase;
+    if (!p || p.cut) return Promise.resolve();
+    p.cut = true;
+    if (!last) phrase(s);
+    return new Promise(function (res) {
+      p.stopped = res;
+      try { p.rec.stop(); } catch (e) { res(); }
+    }).then(function () {
+      if (!p.voiced || !p.chunks.length) return;
+      var heard = hear(s, new Blob(p.chunks, { type: p.chunks[0].type || s.mime }));
+      s.chain = s.chain.then(function () {
+        return heard.then(function (a) {
+          if (dict !== s) return;
+          if (a.error) return endDict(s, a.error, a.message);
+          toPage({ type: "dict-final", text: a.text });
+        });
+      });
+      return s.chain;
+    });
+  }
+  function guess(s, p) {
+    p.guessing = true;
+    p.guessAt = Date.now();
+    hear(s, new Blob(p.chunks, { type: p.chunks[0].type || s.mime })).then(function (a) {
+      p.guessing = false;
+      if (dict === s && s.phrase === p && !p.cut && !a.error && a.text) toPage({ type: "dict-partial", text: a.text });
+    });
+  }
+  var levels = null;
+  function tick(s) {
+    var now = Date.now(), p = s.phrase;
+    if (!p || s.ending) return;
+    if (now - s.began >= DMAX) return stopDict(s, "time_limit");
+    if (s.an && s.ctx.state === "running") {
+      if (!levels || levels.length !== s.an.fftSize) levels = new Float32Array(s.an.fftSize);
+      s.an.getFloatTimeDomainData(levels);
+      var sum = 0;
+      for (var i = 0; i < levels.length; i++) sum += levels[i] * levels[i];
+      var rms = Math.sqrt(sum / levels.length);
+      // a voice stands out of the room's own level, which follows the quiet
+      if (rms > Math.max(0.012, s.floor * 2.5)) { p.voiced = true; s.voiceAt = now; }
+      else s.floor = s.floor ? s.floor * 0.95 + rms * 0.05 : rms;
+    } else p.voiced = true;
+    if (p.voiced && s.an && s.ctx.state === "running" && now - s.voiceAt >= QUIET && now - p.at >= 1000 || now - p.at >= PHRASE_MAX || !p.voiced && now - p.at >= 10000) {
+      cut(s);
+      return;
+    }
+    if (p.voiced && !p.guessing && p.chunks.length && now - p.at >= 1200 && now - p.guessAt >= GUESS_EVERY) guess(s, p);
+  }
+  function startDict(d) {
+    if (dict) { if (!dict.ending && dict.stream) dState("listening"); return; }
+    var lang = typeof d.language === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$/.test(d.language) ? d.language : "";
+    var s = { lang: lang, chain: Promise.resolve(), began: Date.now(), floor: 0, voiceAt: 0 };
+    dict = s;
+    dState("starting");
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || typeof MediaRecorder !== "function") return endDict(s, "unavailable", "this browser can't record");
+    var g = grantOf();
+    (g === "prompt" ? askDictation() : Promise.resolve(g)).then(function (a) {
+      if (dict !== s) return;
+      if (a === "denied") return endDict(s, "not_granted", "the viewer doesn't let this artifact take dictation");
+      if (a !== "granted") return endDict(s, "dismissed", "the viewer closed the question");
+      return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+        if (dict !== s) { stream.getTracks().forEach(function (k) { k.stop(); }); return; }
+        s.stream = stream;
+        s.mime = recType();
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          try {
+            s.ctx = new AC();
+            s.an = s.ctx.createAnalyser();
+            s.an.fftSize = 1024;
+            s.ctx.createMediaStreamSource(stream).connect(s.an);
+            if (s.ctx.resume) s.ctx.resume().catch(function () {});
+          } catch (e) { s.an = null; }
+        }
+        try { phrase(s); } catch (e) { return endDict(s, "upstream_error", "the microphone couldn't be recorded"); }
+        stream.getTracks().forEach(function (k) { k.onended = function () { stopDict(s, "upstream_error"); }; });
+        s.timer = setInterval(function () { tick(s); }, 100);
+        dState("listening");
+      }, function (e) {
+        endDict(s, e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "not_granted" : "upstream_error", e && e.message || "");
+      });
+    });
+  }
+  // stop: the last phrase's words still go to the page, then idle
+  function stopDict(s, reason) {
+    if (!s || dict !== s || s.ending) return;
+    s.ending = reason;
+    if (!s.stream) return endDict(s, reason);
+    clearInterval(s.timer);
+    dState("finishing");
+    cut(s, true).then(function () { return s.chain; }).then(function () { endDict(s, reason); });
+  }
+  function endDict(s, reason, message) {
+    if (dict !== s) return;
+    dict = null;
+    clearInterval(s.timer);
+    if (dAsk) dAsk.done("dismissed");
+    if (s.phrase && !s.phrase.cut) try { s.phrase.rec.stop(); } catch (e) {}
+    if (s.stream) s.stream.getTracks().forEach(function (k) { k.onended = null; k.stop(); });
+    if (s.ctx && s.ctx.close) s.ctx.close().catch(function () {});
+    dState("idle", reason, message);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden" && dict) stopDict(dict, "hidden");
+  });
+  function drawListening(state) {
+    var on = state === "listening" || state === "finishing";
+    if (on && !listenBar) {
+      var stop = button(t("Stop"));
+      stop.addEventListener("click", function () { stopDict(dict, "viewer_stopped"); });
+      listenBar = el("div", "reading listening", [el("span", "dot"), el("span", "what", [t("Listening")]), stop]);
+      listenBar.setAttribute("role", "status");
+      ui.appendChild(listenBar);
+      listenBar.getBoundingClientRect();
+      listenBar.classList.add("in");
+    } else if (!on && listenBar) {
+      var gone = listenBar;
+      listenBar = null;
+      gone.classList.remove("in");
+      setTimeout(function () { gone.remove(); }, 120);
+    }
+    if (listenBar) listenBar.classList.toggle("paused", state === "finishing");
+  }
+
+  // -- MCP --------------------------------------------------------------
+  // the page calls the tools of the MCP servers in magpie's Library that
+  // its manifest names. Each server is asked about once for each artifact
+  // (kept here, like dictation, until the viewer changes it in
+  // Permissions); the calls go to magpie with the shell's token, which
+  // checks the manifest again.
+  var MGRANT = "magpie.artifact." + C.id + ".mcp:";
+  var mAsk = null, mcalls = {};
+  function mGrantOf(server) {
+    try { return localStorage.getItem(MGRANT + server) || "prompt"; } catch (e) { return "prompt"; }
+  }
+  function setMGrant(server, g) {
+    try { if (g === "prompt") localStorage.removeItem(MGRANT + server); else localStorage.setItem(MGRANT + server, g); } catch (e) {}
+  }
+  // every decision kept for this artifact: what the page reads without asking
+  function grantsOf() {
+    var devs = {};
+    DEV_CAPS.forEach(function (c) { devs[c] = devGrantOf(c); });
+    var g = { dictation: grantOf(), files: fGrantOf(), comments: cGrantOf(), paste: pGrantOf(), devices: devs, mcp: {} };
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(MGRANT) === 0) g.mcp[k.slice(MGRANT.length)] = localStorage.getItem(k);
+      }
+    } catch (e) {}
+    return g;
+  }
+  function mErr(code, message, more) {
+    return { error: Object.assign({ code: code, message: message }, more || {}) };
+  }
+  // one request to magpie's MCP route: its JSON, an error included
+  function mcpFetch(body, signal) {
+    var b = Object.assign({ t: C.token, version: C.pinned ? C.version : 0 }, body);
+    return fetch(C.api + "/mcp", { method: "POST", body: JSON.stringify(b), headers: { "Content-Type": "text/plain" }, cache: "no-store", signal: signal })
+      .then(function (r) {
+        return r.json().catch(function () { return mErr("upstream_error", "magpie answered " + r.status, { retryable: true }); });
+      }, function (e) {
+        if (signal && signal.aborted) return mErr("cancelled", "the call was cancelled");
+        return mErr("upstream_error", t("magpie can't be reached"), { retryable: true });
+      })
+      .then(function (j) { return j || mErr("upstream_error", "magpie answered nothing", { retryable: true }); });
+  }
+  // the manifest's servers as the page sees them: one allowed as magpie
+  // lists it, one not asked about yet from the manifest alone, one the
+  // viewer said no to not at all
+  function mcpList(only) {
+    return mcpFetch({ op: "list" }).then(function (j) {
+      if (j.error) return j;
+      var on = {}, out = [];
+      (j.servers || []).forEach(function (x) { on[x.server] = x; });
+      (j.manifest || []).forEach(function (m) {
+        if (only != null && m.server !== only) return;
+        var g = mGrantOf(m.server);
+        if (g === "granted" && on[m.server]) out.push(on[m.server]);
+        else if (g === "prompt") out.push({ server: m.server, kind: "connector", authStatus: "unknown", tools: (m.tools || []).map(function (n) { return { name: n, description: "" }; }) });
+      });
+      return { servers: out, manifest: j.manifest || [], connected: on, off: j.off, fileArgs: !!j.fileArgs };
+    });
+  }
+  // the question, for one or more servers: "granted", "once", "denied", or
+  // "dismissed" when closed unanswered or another question is open
+  function askMCP(list, opts) {
+    var names = list.map(function (m) { return m.server; }).join(", ");
+    // a call that joins an open question takes its Allow or Don't allow;
+    // Allow once was for the call that asked, so this one asks itself
+    if (mAsk) return mAsk.names === names ? mAsk.p.then(function (a) { return a === "once" ? askMCP(list, opts) : a; }) : Promise.resolve("dismissed");
+    if (saving || dAsk || fAsk || cAsk || perms) return Promise.resolve("dismissed");
+    var tools = [];
+    list.forEach(function (m) { (m.tools || []).forEach(function (n) { if (tools.indexOf(n) < 0) tools.push(n); }); });
+    var shown = tools.slice(0, 6).join(", ") + (tools.length > 6 ? ", …" : "");
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Let “{name}” use {server}?", { name: C.title || "", server: names })]);
+    q.id = "mcp-q";
+    node.setAttribute("aria-labelledby", "mcp-q");
+    var no = button(t("Don't allow")), once = opts && opts.once ? button(t("Allow once")) : null, yes = button(t("Allow"), "primary");
+    node.appendChild(q);
+    if (tools.length) node.appendChild(el("div", "size", [t("It can run {tools} as you.", { tools: shown })]));
+    node.appendChild(el("div", "acts", [no, once, yes]));
+    yes.disabled = no.disabled = true;
+    if (once) once.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; if (once) once.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+    var mine = { node: node, names: names };
+    mine.p = new Promise(function (res) {
+      mine.done = function (a) {
+        if (mAsk !== mine) return;
+        mAsk = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        if (a === "granted" || a === "denied") {
+          list.forEach(function (m) { setMGrant(m.server, a); });
+          toPage({ type: "grants", grants: grantsOf() });
+        }
+        res(a);
+      };
+    });
+    mAsk = mine;
+    no.addEventListener("click", function () { mine.done("denied"); });
+    if (once) once.addEventListener("click", function () { mine.done("once"); });
+    yes.addEventListener("click", function () { mine.done("granted"); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return mine.p;
+  }
+  // permissions.request: one question for every server named that is
+  // connected and not asked about yet
+  function mcpAskFor(servers) {
+    return mcpList().then(function (j) {
+      if (j.error) return;
+      var want = (j.manifest || []).filter(function (m) {
+        return (!servers || servers.indexOf(m.server) >= 0) && j.connected[m.server] && mGrantOf(m.server) === "prompt";
+      });
+      if (want.length) return askMCP(want);
+    });
+  }
+  // a call, a listing or a description for the page
+  function mcpOp(d) {
+    var done = function (j) {
+      delete mcalls[d.req];
+      toPage(j.error ? { type: "mcp-done", req: d.req, error: j.error } : { type: "mcp-done", req: d.req, result: j });
+    };
+    if (d.op === "list") {
+      mcpList(d.server).then(function (j) { done(j.error ? j : (j.fileArgs ? { servers: j.servers, fileArgs: true } : { servers: j.servers })); });
+      return;
+    }
+    if (d.op !== "call" && d.op !== "describe") return done(mErr("bad_request", "no such MCP request"));
+    var server = String(d.server || ""), g = mGrantOf(server);
+    if (g === "denied" || d.op === "describe" && g !== "granted") return done(mErr("not_in_manifest", "the viewer hasn't allowed " + server + " for this page", { server: server }));
+    var ac = new AbortController();
+    mcalls[d.req] = ac;
+    var ready = Promise.resolve("granted");
+    if (g === "prompt") {
+      if (!d.ask) return done(mErr("approval_required", "a watch never asks: call the tool once, or ask with permissions.request(\"mcp:" + server + "\")", { server: server }));
+      ready = mcpList().then(function (j) {
+        if (j.error) return j;
+        var m = (j.manifest || []).filter(function (x) { return x.server === server; })[0];
+        if (!m) return mErr("not_in_manifest", server + " isn't in the page's manifest", { server: server });
+        // magpie's hub off runs no server: the page hears that, not a missing name
+        if (!j.connected[server]) return mErr("server_not_connected", j.off || "no MCP server named " + server + " is in magpie's Library on this computer", { server: server });
+        return askMCP([m], { once: d.op === "call" }).then(function (a) {
+          if (a === "granted" || a === "once") return a;
+          if (a === "denied") return mErr("not_in_manifest", "the viewer didn't allow " + server + " for this page", { server: server });
+          return mErr("upstream_error", "the viewer didn't answer", { server: server, retryable: true, retryAfterMs: 3000 });
+        });
+      });
+    }
+    ready.then(function (a) {
+      if (a !== "granted" && a !== "once") return done(a);
+      if (ac.signal.aborted) return done(mErr("cancelled", "the call was cancelled", { server: server }));
+      var b = { op: d.op, server: server, tool: d.tool };
+      if (d.op === "call") {
+        b.input = d.input;
+        b.watch = !!d.watch;
+        b.files = fGrantOf() === "granted";
+      }
+      mcpFetch(b, ac.signal).then(function (j) {
+        // magpie found a project file in the input ({$file: {path}}) the
+        // viewer hasn't allowed, and ran nothing: ask, then call again
+        if (b.files || !j.error || j.error.code !== "files_consent_required") return done(j);
+        if (!d.ask) return done(mErr("approval_required", "a watch never asks: read a project file, or call the tool once, to be allowed the folder", { server: server }));
+        filesReady().then(function (fno) {
+          if (fno) return done(mErr("not_in_manifest", (fno.error && fno.error.message) || "the viewer didn't allow reading project files", { server: server }));
+          if (ac.signal.aborted) return done(mErr("cancelled", "the call was cancelled", { server: server }));
+          b.files = true;
+          mcpFetch(b, ac.signal).then(done);
+        });
+      });
+    });
+  }
+
+  // -- files ------------------------------------------------------------
+  // the page reads the files of the folder its version names, as
+  // Claude's files capability reads a project's. The viewer is asked
+  // once for each artifact (kept here, like dictation, until they change
+  // it in Permissions); the calls go to magpie with the shell's token,
+  // and a download is asked about here, file by file, like the page's own.
+  var FGRANT = "magpie.artifact." + C.id + ".files";
+  var fAsk = null, fWhere = null, fCool = 0;
+  function fGrantOf() {
+    try { return localStorage.getItem(FGRANT) || "prompt"; } catch (e) { return "prompt"; }
+  }
+  function setFGrant(g) {
+    try { if (g === "prompt") localStorage.removeItem(FGRANT); else localStorage.setItem(FGRANT, g); } catch (e) {}
+  }
+  function fErr(code, message, more) {
+    return { error: Object.assign({ code: code, message: message }, more || {}) };
+  }
+  // one request to magpie's files route: the Response, or an error
+  function filesFetch(body) {
+    var b = Object.assign({ t: C.token, version: C.pinned ? C.version : 0 }, body);
+    return fetch(C.api + "/files", { method: "POST", body: JSON.stringify(b), headers: { "Content-Type": "text/plain" }, cache: "no-store" })
+      .then(function (r) {
+        if (r.ok) return r;
+        return r.json().catch(function () { return null; }).then(function (j) {
+          return j && j.error ? { error: j.error } : fErr("unavailable", "magpie answered " + r.status);
+        });
+      }, function () { return fErr("unavailable", t("magpie can't be reached")); });
+  }
+  function filesJSON(body) {
+    return filesFetch(body).then(function (r) {
+      return r.error ? r : r.json().catch(function () { return fErr("unavailable", "magpie's answer can't be read"); });
+    });
+  }
+  function where() {
+    return fWhere || (fWhere = filesJSON({ op: "where" }).then(function (j) {
+      if (j.error) fWhere = null;
+      return j;
+    }));
+  }
+  // the question: "granted", "denied", or "dismissed" when closed
+  // unanswered or another question is open
+  function askFiles() {
+    if (fAsk) return fAsk.p;
+    if (saving || dAsk || mAsk || cAsk || perms) return Promise.resolve("dismissed");
+    var mine = {};
+    fAsk = mine;
+    mine.p = where().then(function (w) {
+      if (fAsk !== mine) return "dismissed";
+      if (w.error) { fAsk = null; return w; }
+      var node = el("div", "pop save");
+      node.setAttribute("role", "alertdialog");
+      var q = el("div", "ask", [t("Let “{name}” read the files in {folder}?", { name: C.title || "", folder: w.name })]);
+      q.id = "files-q";
+      node.setAttribute("aria-labelledby", "files-q");
+      var no = button(t("Don't allow")), yes = button(t("Allow"), "primary");
+      var path = el("div", "size", [w.folder]);
+      path.title = w.folder;
+      node.appendChild(q);
+      node.appendChild(path);
+      node.appendChild(el("div", "acts", [no, yes]));
+      yes.disabled = no.disabled = true;
+      var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+      var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+      return new Promise(function (res) {
+        mine.done = function (a) {
+          if (fAsk !== mine) return;
+          fAsk = null;
+          clearTimeout(timer);
+          clearTimeout(arm);
+          node.classList.remove("in");
+          setTimeout(function () { node.remove(); }, 120);
+          if (a !== "dismissed") {
+            setFGrant(a);
+            toPage({ type: "grants", grants: grantsOf() });
+          } else fCool = Date.now() + 3000;
+          res(a);
+        };
+        no.addEventListener("click", function () { mine.done("denied"); });
+        yes.addEventListener("click", function () { mine.done("granted"); });
+        ui.appendChild(node);
+        node.getBoundingClientRect();
+        node.classList.add("in");
+      });
+    });
+    // Escape before the question shows
+    mine.done = function () { if (fAsk === mine) { fAsk = null; fCool = Date.now() + 3000; } };
+    return mine.p;
+  }
+  // allowed, or why not
+  function filesReady() {
+    var g = fGrantOf();
+    if (g === "granted") return Promise.resolve(null);
+    if (g === "denied") return Promise.resolve(fErr("not_granted", "the viewer didn't allow this page to read the files"));
+    if (Date.now() < fCool) return Promise.resolve(fErr("rate_limited", "the viewer just closed the question", { retryAfterMs: fCool - Date.now() }));
+    return askFiles().then(function (a) {
+      if (a && a.error) return a;
+      if (a === "granted") return null;
+      if (a === "denied") return fErr("not_granted", "the viewer didn't allow this page to read the files");
+      return fErr("rate_limited", "the viewer didn't answer, or another question is open", { retryAfterMs: 3000 });
+    });
+  }
+  function filesOp(d) {
+    var done = function (j) { toPage(j.error ? { type: "files-done", req: d.req, error: j.error } : { type: "files-done", req: d.req, result: j }); };
+    if (d.op !== "list" && d.op !== "read" && d.op !== "download") return done(fErr("bad_request", "no such files request"));
+    filesReady().then(function (no) {
+      if (no) return done(no);
+      if (d.op === "list") return filesJSON({ op: "list", path: d.path, recursive: !!d.recursive, cursor: d.cursor }).then(done);
+      if (d.op === "read") {
+        return filesFetch({ op: "read", path: d.path, offset: d.offset, length: d.length }).then(function (r) {
+          if (r.error) return done(r);
+          var size = Number(r.headers.get("X-Magpie-Size")), rev = r.headers.get("X-Magpie-Revision") || "";
+          return r.arrayBuffer().then(function (b) { done({ bytes: b, size: size, revision: rev }); }, function () { done(fErr("changed", "the file couldn't be read whole")); });
+        });
+      }
+      if (saving) return done(fErr("rate_limited", "another file is waiting for the viewer", { retryAfterMs: 3000 }));
+      return filesJSON({ op: "stat", path: d.path }).then(function (st) {
+        if (st.error) return done(st);
+        return confirmSave(st.name, st.size).then(function (ok) {
+          if (!ok) return done(fErr("declined", "the viewer didn't save it"));
+          return filesFetch({ op: "save", path: d.path, revision: st.revision }).then(function (r) {
+            if (r.error) return done(r);
+            return r.blob().then(function (b) {
+              hand(b, st.name);
+              done({ status: "saved" });
+            }, function () { done(fErr("changed", "the file changed while it was saved")); });
+          });
+        });
+      });
+    });
+  }
+  // permissions.request
+  function filesAskFor() {
+    return fGrantOf() === "prompt" ? askFiles() : Promise.resolve();
+  }
+
+  // -- comments the page writes -----------------------------------------
+  // a page declaring comments in full writes them as the viewer: it is
+  // asked once for each artifact (kept here, like files, until the
+  // viewer changes it in Permissions), and the write goes to magpie with
+  // the shell's token; the page's own token writes nothing
+  var CGRANT = "magpie.artifact." + C.id + ".comments";
+  var cAsk = null, cCool = 0;
+  function cGrantOf() {
+    try { return localStorage.getItem(CGRANT) || "prompt"; } catch (e) { return "prompt"; }
+  }
+  function setCGrant(g) {
+    try { if (g === "prompt") localStorage.removeItem(CGRANT); else localStorage.setItem(CGRANT, g); } catch (e) {}
+  }
+  // the question: "granted", "denied", or "dismissed" when closed
+  // unanswered or another question is open
+  function askComments() {
+    if (cAsk) return cAsk.p;
+    if (saving || dAsk || fAsk || mAsk || perms) return Promise.resolve("dismissed");
+    var mine = {};
+    cAsk = mine;
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Let “{name}” comment as you?", { name: C.title || "" })]);
+    q.id = "comments-q";
+    node.setAttribute("aria-labelledby", "comments-q");
+    var no = button(t("Don't allow")), yes = button(t("Allow"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "acts", [no, yes]));
+    yes.disabled = no.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+    mine.p = new Promise(function (res) {
+      mine.done = function (a) {
+        if (cAsk !== mine) return;
+        cAsk = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        if (a !== "dismissed") {
+          setCGrant(a);
+          toPage({ type: "grants", grants: grantsOf() });
+        } else cCool = Date.now() + 3000;
+        res(a);
+      };
+    });
+    no.addEventListener("click", function () { mine.done("denied"); });
+    yes.addEventListener("click", function () { mine.done("granted"); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return mine.p;
+  }
+  var CWRITES = { create: ["anchor", "label", "text", "version"], reply: ["thread", "text", "version"], resolve: ["thread", "resolved"], "delete": ["thread"] };
+  function commentOp(d) {
+    var done = function (m) { m.type = "comment-done"; m.req = d.req; toPage(m); };
+    var fields = Object.prototype.hasOwnProperty.call(CWRITES, d.op) ? CWRITES[d.op] : null;
+    if (!fields) return done({ error: { code: "invalid", message: "no such comments call" } });
+    var g = cGrantOf();
+    var ready = g === "granted" ? Promise.resolve(g)
+      : g === "denied" ? Promise.resolve("denied")
+      : Date.now() < cCool ? Promise.resolve("dismissed")
+      : askComments();
+    ready.then(function (a) {
+      if (a !== "granted") return done({ error: { code: "consent_required", message: a === "denied" ? "the viewer didn't allow this page to comment as them" : "the viewer didn't answer, or another question is open" } });
+      // what the call names, and nothing else: never a send to the agent
+      var body = {}, b = d.body || {};
+      fields.forEach(function (k) { if (b[k] !== undefined) body[k] = b[k]; });
+      return api(d.op, body).then(function (j) {
+        done({ result: j });
+        load();
+      }, function (e) { done({ error: { code: e.code || "unavailable", message: e.message } }); });
+    });
+  }
+
+  // -- paste, browser devices, network & ui shell bridge ----------------
+  var DEV_NAMES = {
+    camera: "Camera", microphone: "Microphone", geolocation: "Location",
+    midi: "MIDI", motion: "Motion sensors", screenshare: "Screen share", speech: "Speech recognition"
+  };
+  var pAsk = null, pCool = 0, devAsk = null, devCool = 0;
+  var hwPill = null, uiHello = false;
+  function drawHWPill() {
+    // what the frame was handed, not what the page says it uses: a page
+    // that leaves its camera out of its hello has it all the same
+    var active = activeDelegated.slice();
+    if (!active.length) {
+      if (hwPill) { hwPill.remove(); hwPill = null; }
+      return;
+    }
+    var labels = active.map(function (c) { return t(DEV_NAMES[c] || c); }).join(" · ");
+    if (!hwPill) {
+      hwPill = el("button", "hw-pill", [el("span", "dot"), el("span", "hw-lbl")]);
+      hwPill.type = "button";
+      hwPill.addEventListener("click", function () {
+        if (!perms) openPerms(0, { devices: [], dictation: false, comments: false, files: false, mcp: false });
+      });
+      ui.appendChild(hwPill);
+    }
+    hwPill.querySelector(".hw-lbl").textContent = labels;
+    hwPill.title = t("Permissions") + ": " + labels;
+  }
+  drawHWPill(); // there before the page says anything, or if it never does
+  function askPaste() {
+    if (pAsk) return pAsk.p;
+    if (saving || dAsk || fAsk || cAsk || mAsk || devAsk || perms) return Promise.resolve("dismissed");
+    var mine = {};
+    pAsk = mine;
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Let “{name}” read your clipboard?", { name: C.title || "" })]);
+    q.id = "paste-q";
+    node.setAttribute("aria-labelledby", "paste-q");
+    var no = button(t("Don't allow")), yes = button(t("Allow"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "acts", [no, yes]));
+    yes.disabled = no.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+    mine.p = new Promise(function (res) {
+      mine.done = function (a) {
+        if (pAsk !== mine) return;
+        pAsk = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        if (a !== "dismissed") {
+          setPGrant(a);
+          toPage({ type: "grants", grants: grantsOf() });
+        } else pCool = Date.now() + 3000;
+        res(a);
+      };
+    });
+    no.addEventListener("click", function () { mine.done("denied"); });
+    yes.addEventListener("click", function () { mine.done("granted"); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return mine.p;
+  }
+  function pasteOp(d) {
+    var done = function (m) { m.type = "paste-done"; m.req = d.req; toPage(m); };
+    var g = pGrantOf();
+    var ready = g === "granted" ? Promise.resolve("granted")
+      : g === "denied" ? Promise.resolve("denied")
+      : Date.now() < pCool ? Promise.resolve("dismissed")
+      : askPaste();
+    ready.then(function (a) {
+      if (a !== "granted") {
+        return done({ error: { code: "not_granted", message: a === "denied" ? "the viewer did not allow clipboard access" : "the viewer did not answer" } });
+      }
+      // allowed is not at any time: a page reads what the viewer copied
+      // when they click for it, not whatever they copy while it is open
+      var ua = navigator.userActivation;
+      if (ua && !ua.isActive) return done({ error: { code: "not_granted", message: "the clipboard is read when the viewer clicks: call paste.read() from the click" } });
+      var cb = navigator.clipboard;
+      if (!cb) return done({ error: { code: "unavailable", message: "clipboard API unavailable" } });
+      var readAll = typeof cb.read === "function"
+        ? cb.read().then(function (items) {
+            var out = {}, work = [];
+            (items || []).forEach(function (it) {
+              var types = it && it.types ? it.types : [];
+              if (out.text === undefined && types.indexOf("text/plain") >= 0) {
+                work.push(it.getType("text/plain").then(function (b) { return b.text(); }).then(function (s) { if (s) out.text = s; }, function () {}));
+              }
+              var imgType = types.find(function (ty) { return ty.indexOf("image/") === 0; });
+              if (!out.image && imgType) {
+                work.push(it.getType(imgType).then(function (b) {
+                  return b.arrayBuffer().then(function (buf) { out.image = { bytes: buf, type: b.type || imgType }; });
+                }, function () {}));
+              }
+            });
+            return Promise.all(work).then(function () { return out; });
+          })
+        : Promise.reject(new Error("no read"));
+      readAll.catch(function () {
+        if (typeof cb.readText !== "function") throw { code: "unavailable", message: "clipboard read unavailable" };
+        return cb.readText().then(function (s) { return s ? { text: s } : {}; });
+      }).then(function (res) {
+        if (!res || (res.text === undefined && !res.image)) {
+          return done({ error: { code: "empty", message: "nothing to paste" } });
+        }
+        done({ result: res });
+      }, function (e) {
+        var code = e && e.code ? e.code : (e && e.name === "NotAllowedError" ? "not_granted" : "unavailable");
+        done({ error: { code: code, message: (e && e.message) || "could not read clipboard" } });
+      });
+    });
+  }
+  function askDevice(cap) {
+    if (devAsk) return devAsk.p;
+    if (saving || dAsk || fAsk || cAsk || mAsk || pAsk || perms) return Promise.resolve("dismissed");
+    var mine = {};
+    devAsk = mine;
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Let “{name}” use {device}?", { name: C.title || "", device: t(DEV_NAMES[cap] || cap) })]);
+    q.id = "dev-q";
+    node.setAttribute("aria-labelledby", "dev-q");
+    var no = button(t("Don't allow")), yes = button(t("Allow"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "acts", [no, yes]));
+    yes.disabled = no.disabled = true;
+    var arm = setTimeout(function () { yes.disabled = no.disabled = false; }, ARM);
+    var timer = setTimeout(function () { mine.done("dismissed"); }, 60000);
+    mine.p = new Promise(function (res) {
+      mine.done = function (a) {
+        if (devAsk !== mine) return;
+        devAsk = null;
+        clearTimeout(timer);
+        clearTimeout(arm);
+        node.classList.remove("in");
+        setTimeout(function () { node.remove(); }, 120);
+        if (a !== "dismissed") setDevGrant(cap, a);
+        else devCool = Date.now() + 3000;
+        res(a);
+      };
+    });
+    no.addEventListener("click", function () { mine.done("denied"); });
+    yes.addEventListener("click", function () { mine.done("granted"); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    return mine.p;
+  }
+  function devAskFor(list) {
+    var want = list.filter(function (c) { return DEV_CAPS.indexOf(c) >= 0 && devGrantOf(c) === "prompt"; });
+    if (!want.length || Date.now() < devCool) return Promise.resolve(false);
+    var grantedAny = false, closed = false;
+    return want.reduce(function (p, cap) {
+      return p.then(function () {
+        // a device named twice isn't asked for again over the answer it
+        // got, nor anything more once the viewer closed a question
+        if (closed || devGrantOf(cap) !== "prompt") return;
+        return askDevice(cap).then(function (a) {
+          if (a === "granted") grantedAny = true;
+          else if (a === "dismissed") closed = true;
+        });
+      });
+    }, Promise.resolve()).then(function () { return grantedAny; });
+  }
+  function sendUIState() {
+    if (!uiHello) return;
+    var openCount = threads.filter(function (th) { return !th.resolved; }).length;
+    toPage({
+      type: "ui-state",
+      share: { action: "copy", access: "private", label: t("Share"), open: false },
+      comment: {
+        label: t("Comments"),
+        open: mode || !!drawer,
+        mode: mode,
+        list: !!drawer,
+        covers: !!drawer,
+        count: openCount,
+        badge: openCount > 0 ? String(openCount) : undefined,
+        menu: { label: t("Comments"), open: !!drawer }
+      },
+      people: {
+        label: t("People"),
+        open: false,
+        total: 1,
+        faces: [{ initials: t("You").slice(0, 1).toUpperCase(), color: "#0a84ff" }]
+      }
+    });
+  }
+  function handleUIAction(d) {
+    if (d.kind === "comment") {
+      if (d.menu !== undefined) {
+        if (d.menu) openDrawer(); else closeDrawer();
+      } else if (d.list !== undefined) {
+        if (d.list) openDrawer(); else closeDrawer();
+      } else if (d.open !== undefined) {
+        setMode(!!d.open);
+      }
+      sendUIState();
+      return;
+    }
+    if (d.kind === "share") {
+      var u = location.href;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(u).catch(function () {});
+      }
+      flash(t("Link copied"));
+      sendUIState();
+    }
+  }
+
+  // the page's Permissions: what the viewer decided for this artifact,
+  // and where they change it. serves: what the page can be allowed
+  var perms = null;
+  function openPerms(req, serves) {
+    var answer = function () { toPage({ type: "perms-closed", req: req }); };
+    if (perms) return answer();
+    perms = { done: function () { perms = null; answer(); } };
+    (serves.mcp ? mcpList() : Promise.resolve({})).then(function (j) {
+      if (!perms) return;
+      drawPerms(serves, (j && j.manifest) || [], answer);
+    });
+  }
+  function drawPerms(serves, manifest, answer) {
+    var node = el("div", "pop save perms");
+    node.setAttribute("role", "dialog");
+    var h = el("div", "ask", [t("Permissions")]);
+    h.id = "perms-h";
+    node.setAttribute("aria-labelledby", "perms-h");
+    node.appendChild(h);
+    // the page opens the panel: its choices wait, as a question's do
+    var choices = [];
+    var arm = setTimeout(function () { choices.forEach(function (b) { b.disabled = false; }); }, ARM);
+    function row(label, get, set) {
+      var seg = el("div", "seg");
+      [["prompt", t("Ask")], ["granted", t("Allow")], ["denied", t("Don't allow")]].forEach(function (o) {
+        var b = el("button", get() === o[0] ? "on" : "", [o[1]]);
+        b.type = "button";
+        b.disabled = true;
+        choices.push(b);
+        b.setAttribute("aria-pressed", String(get() === o[0]));
+        b.addEventListener("click", function () {
+          set(o[0]);
+          Array.prototype.forEach.call(seg.children, function (x) { x.className = x === b ? "on" : ""; x.setAttribute("aria-pressed", String(x === b)); });
+        });
+        seg.appendChild(b);
+      });
+      var name = el("span", "", [label]);
+      name.title = label;
+      node.appendChild(el("div", "perm", [name, seg]));
+    }
+    if (serves.dictation) row(t("Dictation"), grantOf, setGrant);
+    if (serves.paste) row(t("Clipboard"), pGrantOf, function (g) {
+      setPGrant(g);
+      toPage({ type: "grants", grants: grantsOf() });
+    });
+    // what the page has is always there to take back, named by it or not
+    var devs = Array.isArray(serves.devices) ? serves.devices : [];
+    devs = DEV_CAPS.filter(function (cap) { return devs.indexOf(cap) >= 0 || activeDelegated.indexOf(cap) >= 0; });
+    if (devs.length) {
+      devs.forEach(function (cap) {
+        row(t(DEV_NAMES[cap] || cap), function () { return devGrantOf(cap); }, function (g) {
+          var was = devGrantOf(cap);
+          setDevGrant(cap, g);
+          syncFrameAllow();
+          drawHWPill();
+          toPage({ type: "grants", grants: grantsOf(), delegated: activeDelegated.slice() });
+          if ((was === "granted") !== (g === "granted")) hotReload(shown, false, shown);
+        });
+      });
+    }
+    if (serves.comments) row(t("Comments"), cGrantOf, function (g) {
+      setCGrant(g);
+      toPage({ type: "grants", grants: grantsOf() });
+    });
+    if (serves.files) row(t("Files"), fGrantOf, function (g) {
+      setFGrant(g);
+      toPage({ type: "grants", grants: grantsOf() });
+    });
+    manifest.forEach(function (m) {
+      row(m.server, function () { return mGrantOf(m.server); }, function (g) {
+        setMGrant(m.server, g);
+        toPage({ type: "grants", grants: grantsOf() });
+      });
+    });
+    if (Array.isArray(serves.network) && serves.network.length) {
+      var nl = el("div", "netlist", [el("div", "nl-h", [t("Network")])]);
+      serves.network.forEach(function (o) { nl.appendChild(el("div", "nl-item", [o])); });
+      node.appendChild(nl);
+    }
+    var statBox = el("div", "statlist");
+    statBox.style.display = "none";
+    node.appendChild(statBox);
+    function renderStats(st) {
+      if (!st) return;
+      statBox.style.display = "";
+      statBox.textContent = "";
+      statBox.appendChild(el("div", "st-h", [t("Storage")]));
+      statBox.appendChild(el("div", "statrow", [el("span", "", [t("Versions")]), el("span", "", [sizeOf(st.versionsBytes || 0)])]));
+      var dbRight = el("span", "", [t("{n} docs", { n: st.dbDocs || 0 }) + " · " + sizeOf(st.dbBytes || 0)]);
+      var dbRow = el("div", "statrow", [el("span", "", [t("Database")]), dbRight]);
+      if ((st.dbDocs || 0) > 0 || (st.dbBytes || 0) > 0) {
+        var clrDB = button(t("Clear data"));
+        clrDB.addEventListener("click", function () {
+          clrDB.disabled = true;
+          shellAPI("clear", { what: "db" }).then(function (j) { renderStats(j && j.stats); }, function () { clrDB.disabled = false; });
+        });
+        dbRow.appendChild(clrDB);
+      }
+      statBox.appendChild(dbRow);
+      var asRight = el("span", "", [t("{n} files", { n: st.assetFiles || 0 }) + " · " + sizeOf(st.assetBytes || 0)]);
+      var asRow = el("div", "statrow", [el("span", "", [t("Assets")]), asRight]);
+      if ((st.assetFiles || 0) > 0 || (st.assetBytes || 0) > 0) {
+        var clrAs = button(t("Clear assets"));
+        clrAs.addEventListener("click", function () {
+          clrAs.disabled = true;
+          shellAPI("clear", { what: "assets" }).then(function (j) { renderStats(j && j.stats); }, function () { clrAs.disabled = false; });
+        });
+        asRow.appendChild(clrAs);
+      }
+      statBox.appendChild(asRow);
+    }
+    shellAPI("stats").then(function (j) { if (perms && j && j.stats) renderStats(j.stats); }, function () {});
+    var close = button(t("Close"));
+    node.appendChild(el("div", "acts", [close]));
+    perms.done = function () {
+      if (!perms) return;
+      perms = null;
+      clearTimeout(arm);
+      node.classList.remove("in");
+      setTimeout(function () { node.remove(); }, 120);
+      answer();
+    };
+    close.addEventListener("click", function () { if (perms) perms.done(); });
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    close.focus();
+  }
+
+  // a thread's card
+  // prefill: the page's sendToClaude into the thread {text, sent(j), onClose}
+  // byPage: the page opened it, where it chose, so no click or key meant
+  // for the page lands on Resolve, Delete, Try again or a send
+  function openCard(id, at, prefill, byPage) {
+    var th = byId(id);
+    if (!th) return;
+    if (pop && pop.thread === id) { closePop(); return; }
+    if (pop && pop.dirty && pop.dirty()) return;
+    closePop();
+    var node = el("div", "pop");
+    node.setAttribute("role", "dialog");
+    var copyLink = icon("link", t("Copy comment link"));
+    copyLink.addEventListener("click", function () {
+      var u = location.origin + location.pathname + "#comment=" + encodeURIComponent(id);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).catch(function () {});
+      flash(t("Link copied"));
+    });
+    var resolve = icon(th.resolved ? "reopen" : "check", th.resolved ? t("Reopen") : t("Resolve"));
+    var del = icon("trash", t("Delete")), close = icon("close", t("Close"));
+    node.appendChild(el("div", "head", [el("div", "where", [whereOf(th)]), copyLink, resolve, del, close]));
+    if (th.quote) node.appendChild(el("div", "quote", [th.quote]));
+    var msgs = el("div", "msgs");
+    node.appendChild(msgs);
+    var run = el("div");
+    node.appendChild(run);
+    var c = composerBox({
+      placeholder: t("Reply"), submitWord: t("Reply"), title: true, images: true,
+      // a reply goes on with the agent the thread went to
+      agent: th.run && th.run.agent,
+      onEsc: function () { closePop(); },
+      submit: function (text, toAgent, imgs) {
+        var go = function (send) {
+          var body = { thread: id, text: text, send: !!send, agent: send || "" };
+          if (imgs && imgs.length) body.images = imgs;
+          return api("reply", body).then(function (j) {
+            // posted: the box empties now, not once the list is back, so
+            // the page's next ask finds nothing unsaved
+            c.set("");
+            if (prefill) { var p = prefill; prefill = null; p.sent(j, send); }
+            return load();
+          });
+        };
+        if (!toAgent) return go(false);
+        return askPage({ text: text, anchor: th.anchor ? th.anchor.path : null, label: th.label }).then(function (a) {
+          return go(!a.handled && toAgent).then(function () { if (a.handled && a.reply) flash(a.reply); });
+        });
+      }
+    });
+    node.appendChild(c.node);
+    var editingId = null;
+    function fill() {
+      var cur = byId(id);
+      if (!cur) { closePop(); return; }
+      msgs.textContent = "";
+      cur.comments.forEach(function (cm) {
+        var kids = [whoName(cm), el("time", null, [ago(cm.at)])];
+        if (cm.edited) kids.push(el("span", "edited", ["(" + t("Edited") + ")"]));
+        var mine = !cm.agent && (cm.author === me || !cm.author);
+        if (mine) {
+          var acts = el("span", "wacts");
+          var ed = icon("edit", t("Edit"));
+          ed.addEventListener("click", function () { editingId = cm.id; fill(); });
+          acts.appendChild(ed);
+          if (cur.comments.length > 1) {
+            var x = icon("trash", t("Delete"));
+            x.addEventListener("click", function () { api("delete", { thread: id, comment: cm.id }).then(load, function () {}); });
+            acts.appendChild(x);
+          }
+          kids.push(acts);
+        }
+        var who = el("div", "who", kids);
+        var bodyNode;
+        if (editingId === cm.id) {
+          var eta = el("textarea");
+          eta.value = cm.text;
+          eta.rows = 2;
+          grow(eta);
+          var eErr = el("div", "err");
+          var eCancel = button(t("Cancel")), eSave = button(t("Save"), "primary");
+          eCancel.addEventListener("click", function () { editingId = null; fill(); });
+          eSave.addEventListener("click", function () {
+            var nv = eta.value.trim();
+            if (!nv) return;
+            eSave.disabled = true;
+            api("edit", { thread: id, comment: cm.id, text: nv }).then(function () { editingId = null; return load(); }, function (e) { eSave.disabled = false; eErr.textContent = e.message; });
+          });
+          bodyNode = el("div", "editbox", [eta, el("div", "row", [eErr, eCancel, eSave])]);
+          requestAnimationFrame(function () { eta.focus(); });
+        } else {
+          bodyNode = el("div", "text", [cm.text]);
+        }
+        var mKids = [who, bodyNode];
+        if (cm.images && cm.images.length) {
+          var ig = el("div", "cimgs view");
+          cm.images.forEach(function (imgId) {
+            var im = el("img");
+            im.src = C.api + "/comment-image/" + encodeURIComponent(imgId) + "?t=" + encodeURIComponent(C.token);
+            ig.appendChild(el("div", "cimg", [im]));
+          });
+          mKids.push(ig);
+        }
+        msgs.appendChild(el("div", "msg", mKids));
+      });
+      run.textContent = "";
+      var r = cur.run, name = r && agentName(r.agent);
+      if (r && (r.state === "working" || r.state === "waiting")) {
+        var stop = button(t("Stop"));
+        stop.className = "";
+        stop.addEventListener("click", function () { api("stop", { thread: id }).then(load, function () {}); });
+        run.appendChild(el("div", "run", [el("span", "spin"), el("span", "grow", [t(r.state === "working" ? "{agent} is working…" : "Waiting for {agent}…", { agent: name })]), stop]));
+      } else if (r && r.state === "failed") {
+        var again = button(t("Try again"));
+        again.className = "";
+        again.disabled = agent.can !== "available";
+        again.addEventListener("click", function () { api("send", { thread: id }).then(load, function (e) { flash(e.message); }); });
+        run.appendChild(el("div", "run", [el("span", "grow", [t("{agent} couldn't finish: {error}", { agent: name, error: t(r.error || "") })]), again]));
+      }
+      resolve.replaceWith(resolve = icon(cur.resolved ? "reopen" : "check", cur.resolved ? t("Reopen") : t("Resolve")));
+      resolve.addEventListener("click", function () {
+        api("resolve", { thread: id, resolved: !byId(id).resolved }).then(function () { closePop(); return load(); }, function () {});
+      });
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    // delete asks once more, in place, for three seconds
+    var armed = 0, delSvg = del.firstChild;
+    function disarm() {
+      armed = 0;
+      del.className = "icon";
+      del.textContent = "";
+      del.appendChild(delSvg);
+    }
+    del.addEventListener("click", function () {
+      if (!armed) {
+        armed = setTimeout(disarm, 3000);
+        del.textContent = t("Delete?");
+        del.className = "icon danger";
+        return;
+      }
+      clearTimeout(armed);
+      api("delete", { thread: id }).then(function () { closePop(); return load(); }, disarm);
+    });
+    close.addEventListener("click", closePop);
+    pop = { node: node, thread: id, fill: fill, dirty: function () { return !!c.ta.value.trim(); }, onClose: function () { if (prefill) prefill.onClose(); } };
+    fill();
+    var p = placed[id], f = frame.getBoundingClientRect(), x, y;
+    if (at) { x = at.x; y = at.y; }
+    else if (p) { x = f.left + p.x; y = f.top + p.y; }
+    else { x = innerWidth - (drawer ? 360 : 40); y = innerHeight / 3; }
+    if (drawer && x > innerWidth - 360) x = innerWidth - 352 - 14 - 320;
+    place(node, Math.max(12, x), y);
+    drawPins();
+    if (caReg) toPage({ type: "ca-reveal", id: id });
+    else if (th.anchor && th.anchor.path) toPage({ type: "reveal", path: th.anchor.path });
+    if (caReg && caReg.ui) caSendUI();
+    c.ta.focus();
+    if (prefill) c.set(prefill.text);
+    if (prefill || byPage) {
+      c.hold();
+      holdClicks(node);
+    }
+  }
+
+  // the page's sendToClaude: the composer, written, for the viewer to send
+  function sendFromPage(d, waited) {
+    var answer = function (m) { m.type = "sent"; m.req = d.req; toPage(m); };
+    if (agent.can !== "available") { answer({ error: "claude_unavailable" }); return; }
+    var done = false;
+    var o = {
+      text: d.text, send: true, anchor: d.anchor || null, label: d.label, at: d.at,
+      // posted as a comment alone, it wasn't sent: the page hears so
+      done: function (j, sent) { done = true; answer(sent ? { threadId: j.threadId, commentId: j.commentId } : { error: "consent_required" }); },
+      onClose: function () { if (!done) answer({ error: "consent_required" }); }
+    };
+    if (d.threadId) {
+      if (!byId(d.threadId)) {
+        if (loading && !waited) loading.then(function () { sendFromPage(d, true); });
+        else answer({ error: "not_found" });
+        return;
+      }
+      if (pop && pop.dirty && pop.dirty()) { answer({ error: "unavailable" }); return; }
+      if (pop && pop.thread === d.threadId) closePop();
+      openCard(d.threadId, null, {
+        text: d.text,
+        sent: function (j, sent) { answer(sent ? { threadId: d.threadId, commentId: j.commentId } : { error: "consent_required" }); },
+        onClose: function () { answer({ error: "consent_required" }); }
+      });
+      return;
+    }
+    if (!openComposer(o)) answer({ error: "unavailable" });
+  }
+
+  // room.sendToClaudeSession from the page: stage in composer or send on viewer confirmation
+  function roomSendFromPage(d) {
+    var answer = function (m) { m.type = "room-sent"; m.req = d.req; toPage(m); };
+    (loading || Promise.resolve()).then(function () {
+      if (agent.can !== "available") return answer({ error: { code: "claude_unavailable", message: t("No agent can take it on this computer") } });
+      var payload = d.data;
+      if (d.attachPresence && d.presence && typeof d.presence === "object" && Object.keys(d.presence).length) {
+        payload = { data: d.data, presence: d.presence };
+      }
+      var text = JSON.stringify(payload, null, 2);
+      if (d.deliver !== "send") {
+        if (!openComposer({ text: text, label: C.title || t("The whole page") })) return answer({ error: { code: "unavailable", message: "composer busy" } });
+        return answer({ to: "pane" });
+      }
+      var done = false;
+      var o = {
+        text: text, send: true, label: C.title || t("The whole page"),
+        done: function (j, sent) {
+          done = true;
+          if (!sent) return answer({ error: { code: "consent_required", message: "the viewer didn't send it" } });
+          roomSends[j.threadId] = d.id;
+          roomSendStates[j.threadId] = "working";
+          answer({ to: "session" });
+          toPage({ type: "room-send-status", id: d.id, state: "working" });
+        },
+        onClose: function () { if (!done) answer({ error: { code: "consent_required", message: "the viewer didn't send it" } }); }
+      };
+      if (!openComposer(o)) answer({ error: { code: "unavailable", message: "composer busy" } });
+    });
+  }
+
+  // -- the bar and the list ---------------------------------------------
+  var bar = el("div", "bar");
+  bar.setAttribute("role", "toolbar");
+  var modeBtn = icon("comment", t("Add comments"), " "), listBtn = icon("list", t("Comments"), " ");
+  moreBtn = icon("more", t("More"), " ");
+  moreBtn.setAttribute("aria-haspopup", "menu");
+  moreBtn.setAttribute("aria-expanded", "false");
+  var count = el("span", "count");
+  listBtn.appendChild(count);
+  bar.appendChild(modeBtn);
+  bar.appendChild(listBtn);
+  bar.appendChild(moreBtn);
+  ui.appendChild(bar);
+  modeBtn.addEventListener("click", function () { setMode(!mode); });
+  listBtn.addEventListener("click", function () { drawer ? closeDrawer() : openDrawer(); });
+  moreBtn.addEventListener("click", function () { moreMenu ? closeMoreMenu(true) : openMoreMenu(); });
+
+  // -- more menu, source viewer, find bar, rename, follow bar -----------
+  function moreOutside(e) {
+    if (moreMenu && !moreMenu.contains(e.target) && (!moreBtn || !moreBtn.contains(e.target))) closeMoreMenu();
+  }
+  function moreLost() { closeMoreMenu(); }
+  function closeMoreMenu(focus) {
+    if (!moreMenu) return;
+    moreMenu.remove();
+    moreMenu = null;
+    document.removeEventListener("pointerdown", moreOutside, true);
+    removeEventListener("blur", moreLost);
+    if (moreBtn) {
+      moreBtn.classList.remove("on");
+      moreBtn.setAttribute("aria-expanded", "false");
+      if (focus) moreBtn.focus();
+    }
+  }
+  function menuItem(icName, label, fn, danger) {
+    var s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    s.setAttribute("class", "mic");
+    s.innerHTML = SVG[icName] || "";
+    var b = el("button", "mi" + (danger ? " danger" : ""), [s, el("span", null, [label])]);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.addEventListener("click", function () { closeMoreMenu(); fn(); });
+    return b;
+  }
+  function openMoreMenu() {
+    closeVerMenu();
+    if (moreMenu) closeMoreMenu();
+    var m = el("div", "menu more-menu");
+    m.setAttribute("role", "menu");
+    m.setAttribute("aria-label", t("More"));
+
+    // Theme switcher
+    var tSeg = el("div", "mseg");
+    [["system", t("System")], ["light", t("Light")], ["dark", t("Dark")]].forEach(function (pair) {
+      var b = el("button", curTheme === pair[0] ? "on" : "", [pair[1]]);
+      b.type = "button";
+      b.dataset.themeOpt = pair[0];
+      b.addEventListener("click", function () {
+        applyShellTheme(pair[0]);
+        Array.prototype.forEach.call(tSeg.children, function (x) { x.className = x === b ? "on" : ""; });
+      });
+      tSeg.appendChild(b);
+    });
+    m.appendChild(el("div", "mgrp", [el("div", "mlbl", [t("Theme")]), tSeg]));
+
+    // Viewport width switcher
+    var vSeg = el("div", "mseg");
+    [[0, t("Full")], [1280, "1280"], [700, "700"], [400, "400"]].forEach(function (pair) {
+      var b = el("button", vpWidth === pair[0] ? "on" : "", [pair[1]]);
+      b.type = "button";
+      b.dataset.vpOpt = String(pair[0]);
+      b.addEventListener("click", function () {
+        applyViewport(pair[0]);
+        Array.prototype.forEach.call(vSeg.children, function (x) { x.className = x === b ? "on" : ""; });
+      });
+      vSeg.appendChild(b);
+    });
+    m.appendChild(el("div", "mgrp", [el("div", "mlbl", [t("Viewport")]), vSeg]));
+
+    m.appendChild(el("div", "msep"));
+    m.appendChild(menuItem("code", t("View source"), openSourceDrawer));
+    m.appendChild(menuItem("search", t("Find in page"), openFindBar));
+    m.appendChild(menuItem("download", t("Export HTML"), function () {
+      shellAPI("export", { format: "html" }).then(function (r) { hand(r.blob, r.filename); }, function (e) { flash(e.message); });
+    }));
+    m.appendChild(menuItem("download", t("Export ZIP"), function () {
+      shellAPI("export", { format: "zip" }).then(function (r) { hand(r.blob, r.filename); }, function (e) { flash(e.message); });
+    }));
+    m.appendChild(menuItem("print", t("Print"), function () { toPage({ type: "print" }); }));
+
+    m.appendChild(el("div", "msep"));
+    m.appendChild(menuItem("edit", t("Rename page…"), openRenamePop));
+    m.appendChild(menuItem("copy", t("Duplicate"), function () {
+      shellAPI("duplicate").then(function (r) {
+        flash(t("Duplicated"));
+        if (r && r.url) {
+          var w = window.open(r.url, "_blank");
+          if (!w) location.assign(r.url);
+        }
+      }, function (e) { flash(e.message); });
+    }));
+    m.appendChild(menuItem("shield", t("Permissions & storage"), function () {
+      // the devices the viewer has answered for, whatever the page says it uses
+      openPerms(0, { devices: DEV_CAPS.filter(function (c) { return devGrantOf(c) !== "prompt"; }), dictation: true, paste: true, comments: true, files: true, mcp: true });
+    }));
+    m.appendChild(menuItem("trash", t("Delete"), confirmDeleteArtifact, true));
+
+    ui.appendChild(m);
+    var r = moreBtn.getBoundingClientRect();
+    m.style.right = Math.max(8, innerWidth - r.right) + "px";
+    m.style.bottom = Math.max(8, innerHeight - r.top + 6) + "px";
+    m.style.transformOrigin = "100% 100%";
+    moreMenu = m;
+    moreBtn.classList.add("on");
+    moreBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", moreOutside, true);
+    addEventListener("blur", moreLost);
+    requestAnimationFrame(function () { if (moreMenu === m) m.classList.add("in"); });
+  }
+
+  function closeSourceDrawer() {
+    if (!srcDrawer) return;
+    var d = srcDrawer;
+    srcDrawer = null;
+    d.classList.remove("in");
+    setTimeout(function () { d.remove(); }, 200);
+  }
+  function openSourceDrawer() {
+    closeDrawer();
+    if (srcDrawer) { closeSourceDrawer(); return; }
+    var d = el("aside", "drawer source-drawer");
+    d.setAttribute("aria-label", t("View source"));
+    var close = icon("close", t("Close"));
+    close.addEventListener("click", closeSourceDrawer);
+    d.appendChild(el("div", "top", [el("h2", null, [t("View source")]), close]));
+    var tabs = el("div", "src-tabs"), metaBar = el("div", "src-bar"), pre = el("pre", "src-code", ["…"]);
+    d.appendChild(tabs);
+    d.appendChild(metaBar);
+    d.appendChild(pre);
+    srcDrawer = d;
+    ui.appendChild(d);
+    requestAnimationFrame(function () { if (srcDrawer === d) d.classList.add("in"); });
+    shellAPI("source").then(function (j) {
+      if (srcDrawer !== d) return;
+      var files = Array.isArray(j && j.files) ? j.files : [];
+      var cur = 0;
+      function drawFile(idx) {
+        cur = idx;
+        tabs.textContent = "";
+        files.forEach(function (f, i) {
+          var tb = el("button", "src-tab" + (i === cur ? " on" : ""), [f.path]);
+          tb.type = "button";
+          tb.addEventListener("click", function () { drawFile(i); });
+          tabs.appendChild(tb);
+        });
+        var f = files[cur];
+        metaBar.textContent = "";
+        if (!f) { pre.textContent = ""; return; }
+        metaBar.appendChild(el("span", "", [f.path + " · " + sizeOf(f.size || 0)]));
+        if (f.binary) {
+          pre.textContent = t("Binary file ({size})", { size: sizeOf(f.size || 0) });
+        } else if (f.truncated) {
+          pre.textContent = t("File too large to preview ({size})", { size: sizeOf(f.size || 0) });
+        } else {
+          pre.textContent = f.content || "";
+          var cp = button(t("Copy"));
+          cp.addEventListener("click", function () {
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(f.content || "").catch(function () {});
+            cp.textContent = t("Copied");
+            setTimeout(function () { cp.textContent = t("Copy"); }, 1200);
+          });
+          metaBar.appendChild(cp);
+        }
+      }
+      drawFile(0);
+    }, function (e) { if (srcDrawer === d) pre.textContent = e.message; });
+  }
+
+  function closeFindBar() {
+    if (!findBar) return;
+    findBar.node.remove();
+    findBar = null;
+    toPage({ type: "find-clear" });
+  }
+  function updateFindCount(cur, total) {
+    if (!findBar) return;
+    findBar.cnt.textContent = !findBar.input.value ? "" : (total ? cur + " / " + total : t("No matches"));
+  }
+  function openFindBar() {
+    if (findBar) { findBar.input.focus(); findBar.input.select(); return; }
+    var inp = el("input");
+    inp.type = "search";
+    inp.placeholder = t("Find in page");
+    inp.setAttribute("aria-label", t("Find in page"));
+    var cnt = el("span", "fcnt");
+    var prev = icon("up", t("Previous")), next = icon("chevron", t("Next")), close = icon("close", t("Close"));
+    var node = el("div", "findbar", [inp, cnt, prev, next, close]);
+    node.setAttribute("role", "search");
+    var run = function (dir) { toPage({ type: "find", query: inp.value, dir: dir }); };
+    inp.addEventListener("input", function () { run(0); });
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); run(e.shiftKey ? -1 : 1); }
+      else if (e.key === "Escape") { e.preventDefault(); closeFindBar(); }
+    });
+    prev.addEventListener("click", function () { run(-1); });
+    next.addEventListener("click", function () { run(1); });
+    close.addEventListener("click", closeFindBar);
+    findBar = { node: node, input: inp, cnt: cnt };
+    ui.appendChild(node);
+    inp.focus();
+  }
+
+  function closeRenamePop() {
+    if (!renamePop) return;
+    var p = renamePop;
+    renamePop = null;
+    p.node.classList.remove("in");
+    setTimeout(function () { p.node.remove(); }, 120);
+  }
+  function openRenamePop() {
+    if (renamePop) { closeRenamePop(); return; }
+    var node = el("div", "pop save");
+    node.setAttribute("role", "dialog");
+    var q = el("div", "ask", [t("Rename")]);
+    var inp = el("input", "rename-in");
+    inp.type = "text";
+    inp.value = C.title || "";
+    inp.placeholder = t("Title");
+    var no = button(t("Cancel")), yes = button(t("Save"), "primary");
+    node.appendChild(q);
+    node.appendChild(inp);
+    node.appendChild(el("div", "acts", [no, yes]));
+    var submit = function () {
+      var v = inp.value.trim();
+      if (!v) return;
+      yes.disabled = true;
+      shellAPI("meta", { title: v }).then(function (r) {
+        C.title = (r && r.title) || v;
+        document.title = C.title;
+        frame.title = C.title;
+        closeRenamePop();
+      }, function (e) { yes.disabled = false; flash(e.message); });
+    };
+    no.addEventListener("click", closeRenamePop);
+    yes.addEventListener("click", submit);
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); submit(); }
+      else if (e.key === "Escape") { e.preventDefault(); closeRenamePop(); }
+    });
+    renamePop = { node: node, done: closeRenamePop };
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+    inp.focus();
+    inp.select();
+  }
+
+  function confirmDeleteArtifact() {
+    if (renamePop) closeRenamePop();
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask", [t("Delete?")]);
+    var no = button(t("Cancel")), yes = button(t("Delete"), "primary");
+    node.appendChild(q);
+    node.appendChild(el("div", "size", [C.title || ""]));
+    node.appendChild(el("div", "acts", [no, yes]));
+    var close = function () {
+      if (renamePop && renamePop.node === node) renamePop = null;
+      node.classList.remove("in");
+      setTimeout(function () { node.remove(); }, 120);
+    };
+    no.addEventListener("click", close);
+    yes.addEventListener("click", function () {
+      yes.disabled = true;
+      shellAPI("delete").then(function () { close(); flash(t("Deleted")); }, function (e) { yes.disabled = false; flash(e.message); });
+    });
+    renamePop = { node: node, done: close };
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+  }
+
+  // who the page says is here. The words are the page's (or another viewer's),
+  // so they stay short, and a colour is only a colour: never a url() the
+  // viewer would fetch
+  function drawFollowBar(peers, following) {
+    peers = peers.filter(function (p) { return p && typeof p === "object" && typeof p.peer === "string"; }).slice(0, 12);
+    if (!peers.length) {
+      if (followBar) { followBar.remove(); followBar = null; }
+      return;
+    }
+    if (!followBar) {
+      followBar = el("div", "follow-bar");
+      followBar.setAttribute("role", "region");
+      followBar.setAttribute("aria-label", t("People"));
+      ui.appendChild(followBar);
+    }
+    followBar.textContent = "";
+    peers.forEach(function (p) {
+      var on = following === p.peer;
+      var dot = el("span", "fdot");
+      if (typeof p.color === "string") dot.style.backgroundColor = p.color;
+      var name = String(p.name == null ? "" : p.name).replace(/[\s\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069]+/g, " ").trim();
+      name = Array.from(name).slice(0, 40).join("") || p.peer.slice(0, 6);
+      var b = el("button", "fpeer" + (on ? " on" : ""), [dot, el("span", null, [on ? t("Following {name}", { name: name }) : t("Follow viewer {name}", { name: name })])]);
+      b.type = "button";
+      b.addEventListener("click", function () {
+        if (on) toPage({ type: "room-follow-stop" });
+        else toPage({ type: "room-follow", peer: p.peer });
+      });
+      followBar.appendChild(b);
+    });
+    if (following) {
+      var st = button(t("Stop"));
+      st.addEventListener("click", function () { toPage({ type: "room-follow-stop" }); });
+      followBar.appendChild(st);
+    }
+  }
+
+  function openHashComment() {
+    var m = (location.hash || "").match(/^#comment=([A-Za-z0-9_-]+)$/);
+    if (!m) return;
+    var th = byId(m[1]);
+    if (!th) return;
+    if (th.resolved && tab !== "resolved") { tab = "resolved"; sendPins(); }
+    openCard(th.id);
+  }
+  addEventListener("hashchange", openHashComment);
+
+  // -- install as an app (app.go) ----------------------------------------
+  // The newest page installs from the browser: its button shows where the
+  // browser offers it (Chromium), and Library's Install as app opens the
+  // page with #install, which asks, or says how in this browser.
+  var installEvt = null, installBtn = null, installAsk = null;
+  var wantInstall = location.hash === "#install";
+  if (wantInstall) history.replaceState(null, "", location.pathname + location.search);
+  var standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (!C.pinned && C.app) {
+    if (navigator.serviceWorker) navigator.serviceWorker.register(C.app + "/app-sw.js", { scope: C.app.replace(/_api$/, "") }).catch(function () {});
+    addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      installEvt = e;
+      if (!installBtn && !standalone) {
+        installBtn = icon("install", t("Install as app"), " ");
+        installBtn.addEventListener("click", install);
+        bar.insertBefore(installBtn, moreBtn || null);
+      }
+      if (wantInstall) { wantInstall = false; askInstall(); }
+    });
+    addEventListener("appinstalled", function () {
+      installEvt = null;
+      if (installBtn) { installBtn.remove(); installBtn = null; }
+      if (installAsk) installAsk.done();
+    });
+    // no offer by now: the browser can't, or it's installed already
+    if (wantInstall && !standalone) setTimeout(function () { if (wantInstall) { wantInstall = false; askInstall(); } }, 2000);
+  }
+  function install() {
+    var e = installEvt;
+    if (!e) return;
+    // an offer is asked once; the browser makes another if it can
+    installEvt = null;
+    if (installBtn) { installBtn.remove(); installBtn = null; }
+    e.prompt();
+  }
+  // asked from Library: the browser's own question needs a click in the
+  // page, so this one comes first; with no offer, how to do it here
+  function askInstall() {
+    if (installAsk) return;
+    var node = el("div", "pop save");
+    node.setAttribute("role", "alertdialog");
+    var q = el("div", "ask"), acts = el("div", "acts");
+    q.id = "install-q";
+    node.setAttribute("aria-labelledby", "install-q");
+    node.appendChild(q);
+    var done = function () {
+      if (installAsk !== mine) return;
+      installAsk = null;
+      node.classList.remove("in");
+      setTimeout(function () { node.remove(); }, 120);
+    };
+    var mine = { done: done };
+    if (installEvt) {
+      q.textContent = t("Install “{name}”?", { name: C.title });
+      node.appendChild(el("div", "size", [t("It opens in its own window, always at its newest version.")]));
+      var no = button(t("Cancel")), yes = button(t("Install"), "primary");
+      no.addEventListener("click", done);
+      yes.addEventListener("click", function () { done(); install(); });
+      acts.appendChild(no);
+      acts.appendChild(yes);
+    } else {
+      var safari = /Safari\//.test(navigator.userAgent) && !/Chrom|Edg\/|Firefox|FxiOS|CriOS/.test(navigator.userAgent);
+      q.textContent = safari ? t("In Safari, choose File › Add to Dock.") : window.chrome ? t("Use the app button in the address bar.") : t("This browser can't install apps. Open the page in Chrome, Edge or Safari.");
+      var ok = button(t("OK"), "primary");
+      ok.addEventListener("click", done);
+      acts.appendChild(ok);
+    }
+    node.appendChild(acts);
+    installAsk = mine;
+    ui.appendChild(node);
+    node.getBoundingClientRect();
+    node.classList.add("in");
+  }
+
+  // -- version switcher -------------------------------------------------
+  function verOutside(e) {
+    if (verMenu && !verMenu.contains(e.target) && (!verBtn || !verBtn.contains(e.target))) closeVerMenu();
+  }
+  function verLost() { closeVerMenu(); }
+  function closeVerMenu(focus) {
+    if (!verMenu) return;
+    verMenu.remove();
+    verMenu = null;
+    document.removeEventListener("pointerdown", verOutside, true);
+    removeEventListener("blur", verLost);
+    if (verBtn) {
+      verBtn.classList.remove("on");
+      verBtn.setAttribute("aria-expanded", "false");
+      if (focus) verBtn.focus();
+    }
+  }
+  function verBy(v) {
+    return v.agent === "page" ? t("Saved from the page") : (v.agentName || v.agent || "");
+  }
+  function switchVersion(n) {
+    closeVerMenu();
+    if (!base || !C.id) return;
+    if (n === shown && (n !== latest || !C.pinned)) return;
+    location.assign(base + C.id + (n === latest ? "" : "@" + n) + "/");
+  }
+  function openVerMenu(keepFocus) {
+    if (!verBtn || !versions.length) return;
+    if (verMenu) closeVerMenu();
+    var m = el("div", "menu ver-menu");
+    m.setAttribute("role", "menu");
+    m.setAttribute("aria-label", t("Versions"));
+    var items = versions.map(function (v) {
+      var tick = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      tick.setAttribute("viewBox", "0 0 24 24");
+      tick.setAttribute("aria-hidden", "true");
+      tick.setAttribute("class", "tick");
+      var cur = v.n === shown;
+      if (cur) tick.innerHTML = SVG.check;
+      var label = t("Version {n}", { n: v.n }) + (v.label ? " · " + v.label : "");
+      var title = el("span", "mi-title", [el("span", "mi-name", [label]), v.n === latest ? el("span", "mi-tag", [t("Latest")]) : null]);
+      var meta = [verBy(v), v.at ? ago(v.at) : ""].filter(Boolean).join(" · ");
+      var body = el("span", "mi-body", [title, meta ? el("span", "mi-note", [meta]) : null]);
+      var it = el("button", "mi", [tick, body]);
+      it.type = "button";
+      it.tabIndex = -1;
+      it.setAttribute("role", "menuitemradio");
+      it.setAttribute("aria-checked", String(cur));
+      it.dataset.version = String(v.n);
+      it.addEventListener("click", function () { switchVersion(v.n); });
+      m.appendChild(it);
+      return it;
+    });
+    m.addEventListener("keydown", function (e) {
+      var i = items.indexOf(document.activeElement), n = items.length;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        i = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+        items[i].focus();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeVerMenu(true);
+      } else if (e.key === "Tab") {
+        closeVerMenu();
+      }
+    });
+    ui.appendChild(m);
+    var r = verBtn.getBoundingClientRect();
+    m.style.right = Math.max(8, innerWidth - r.right) + "px";
+    m.style.bottom = Math.max(8, innerHeight - r.top + 6) + "px";
+    m.style.transformOrigin = "100% 100%";
+    verMenu = m;
+    verBtn.classList.add("on");
+    verBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", verOutside, true);
+    addEventListener("blur", verLost);
+    requestAnimationFrame(function () { if (verMenu === m) m.classList.add("in"); });
+    if (keepFocus !== null) {
+      var target = keepFocus ? m.querySelector('[data-version="' + keepFocus + '"]') : null;
+      if (!target) {
+        for (var j = 0; j < versions.length; j++) if (versions[j].n === shown) { target = items[j]; break; }
+      }
+      (target || items[0]).focus();
+    }
+  }
+  function syncVerBtn() {
+    var show = versions.length > 1 || (C.pinned && versions.length > 0);
+    if (!show) {
+      closeVerMenu();
+      if (verBtn) { verBtn.remove(); verBtn = null; }
+      verKey = "";
+      return;
+    }
+    if (!verBtn) {
+      verBtn = el("button", "ver");
+      verBtn.type = "button";
+      verBtn.title = t("Versions");
+      verBtn.setAttribute("aria-label", t("Versions"));
+      verBtn.setAttribute("aria-haspopup", "menu");
+      verBtn.setAttribute("aria-expanded", "false");
+      verBtn.addEventListener("click", function () { verMenu ? closeVerMenu(true) : openVerMenu(); });
+      bar.insertBefore(verBtn, installBtn || moreBtn || null);
+    }
+    var nextKey = versions.map(function (v) { return v.n + ":" + (v.label || ""); }).join(",") + "|" + shown + "|" + latest;
+    if (nextKey !== verKey) {
+      verKey = nextKey;
+      verBtn.textContent = "";
+      verBtn.appendChild(el("span", null, ["v" + shown]));
+      var chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      chev.setAttribute("viewBox", "0 0 24 24");
+      chev.setAttribute("aria-hidden", "true");
+      chev.innerHTML = SVG.chevron;
+      verBtn.appendChild(chev);
+      if (verMenu) {
+        var focused = document.activeElement && verMenu.contains(document.activeElement) ? document.activeElement.dataset.version : null;
+        openVerMenu(focused);
+      }
+    }
+  }
+
+  function openDrawer() {
+    if (drawer) return;
+    closeVerMenu();
+    drawer = el("aside", "drawer");
+    drawer.setAttribute("aria-label", t("Comments"));
+    ui.appendChild(drawer);
+    requestAnimationFrame(function () { if (drawer) drawer.classList.add("in"); });
+    render();
+  }
+  function closeDrawer() {
+    if (!drawer) return;
+    var d = drawer;
+    drawer = null;
+    stopMic(d);
+    d.classList.remove("in");
+    setTimeout(function () { d.remove(); }, 200);
+    if (tab === "resolved") { tab = "open"; sendPins(); }
+    render();
+  }
+  var pageComposer = null;
+  function fillDrawer() {
+    var keep = pageComposer && pageComposer.ta.value;
+    var filterFocus = drawer && document.activeElement && document.activeElement.className === "dfilt-in";
+    stopMic(drawer);
+    drawer.textContent = "";
+    var close = icon("close", t("Close"));
+    close.addEventListener("click", closeDrawer);
+    drawer.appendChild(el("div", "top", [el("h2", null, [t("Comments")]), close]));
+    var open = threads.filter(function (th) { return !th.resolved; }), done = threads.filter(function (th) { return th.resolved; });
+    var a = button(t("Open") + " " + open.length), b = button(t("Resolved") + " " + done.length);
+    a.className = tab === "open" ? "on" : "";
+    b.className = tab === "resolved" ? "on" : "";
+    a.addEventListener("click", function () { tab = "open"; sendPins(); render(); });
+    b.addEventListener("click", function () { tab = "resolved"; sendPins(); render(); });
+    var seg = el("div", "seg", [a, b]);
+    seg.setAttribute("role", "tablist");
+    drawer.appendChild(seg);
+    // Author & search filter strip
+    var whoWrap = el("div", "dwho");
+    [["all", t("All")], ["you", t("You")], ["agents", t("Agents")]].forEach(function (pair) {
+      var fb = el("button", filterAuthor === pair[0] ? "on" : "", [pair[1]]);
+      fb.type = "button";
+      fb.addEventListener("click", function () { filterAuthor = pair[0]; fillDrawer(); });
+      whoWrap.appendChild(fb);
+    });
+    var finp = el("input", "dfilt-in");
+    finp.type = "search";
+    finp.placeholder = t("Filter comments");
+    finp.value = filterText;
+    finp.addEventListener("input", function () { filterText = finp.value; fillDrawer(); });
+    drawer.appendChild(el("div", "dfilt", [whoWrap, finp]));
+    var list = el("div", "list"), shown = tab === "open" ? open : done;
+    if (filterAuthor !== "all") {
+      shown = shown.filter(function (th) {
+        var hasAgent = (th.comments || []).some(function (c) { return !!c.agent; });
+        var hasMe = (th.comments || []).some(function (c) { return !c.agent && (!c.author || c.author === me); });
+        return filterAuthor === "agents" ? hasAgent : hasMe;
+      });
+    }
+    var q = filterText.trim().toLowerCase();
+    if (q) {
+      shown = shown.filter(function (th) {
+        if ((whereOf(th) + " " + (th.quote || "")).toLowerCase().indexOf(q) >= 0) return true;
+        return (th.comments || []).some(function (c) { return (c.text || "").toLowerCase().indexOf(q) >= 0; });
+      });
+    }
+    if (!shown.length) list.appendChild(el("div", "empty", [tab === "open" ? t("No comments yet") : t("No resolved comments")]));
+    shown.slice().reverse().forEach(function (th) {
+      var first = th.comments[0] || { text: "" }, replies = th.comments.length - 1;
+      var where = el("div", "where", [whereOf(th)]);
+      if (th.run && (th.run.state === "working" || th.run.state === "waiting")) where.insertBefore(el("span", "spin"), where.firstChild);
+      var meta = whoName(first) + " · " + ago(th.created) + (replies > 0 ? " · " + (replies === 1 ? t("1 reply") : t("{n} replies", { n: replies })) : "");
+      var it = el("button", "item" + (pop && pop.thread === th.id ? " on" : ""), [where, el("div", "first", [first.text]), el("div", "meta", [meta])]);
+      it.type = "button";
+      it.addEventListener("click", function () {
+        var r = it.getBoundingClientRect();
+        openCard(th.id, placed[th.id] ? null : { x: r.left - 334, y: r.top });
+      });
+      list.appendChild(it);
+    });
+    drawer.appendChild(list);
+    pageComposer = composerBox({
+      placeholder: t("Comment on the page"), submitWord: t("Comment"),
+      onEsc: closeDrawer,
+      submit: function (text, toAgent) { return startThread({}, text, toAgent); }
+    });
+    drawer.appendChild(pageComposer.node);
+    if (keep) pageComposer.set(keep);
+    if (filterFocus) { finp.focus(); finp.setSelectionRange(finp.value.length, finp.value.length); }
+  }
+
+  function render() {
+    modeBtn.classList.toggle("on", mode);
+    modeBtn.setAttribute("aria-pressed", String(mode));
+    listBtn.classList.toggle("on", !!drawer);
+    listBtn.setAttribute("aria-expanded", String(!!drawer));
+    syncVerBtn();
+    var open = threads.filter(function (th) { return !th.resolved; }).length;
+    count.textContent = open ? String(open) : "";
+    count.style.display = open ? "" : "none";
+    if (drawer) {
+      var focused = document.activeElement && drawer.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
+      fillDrawer();
+      if (focused) pageComposer.ta.focus();
+    }
+    if (pop && pop.fill) pop.fill();
+    Object.keys(roomSends).forEach(function (tid) {
+      var th = byId(tid), sid = roomSends[tid];
+      if (!th || !th.run) return;
+      var st = th.run.state === "waiting" ? "queued" : th.run.state;
+      if (roomSendStates[tid] !== st) {
+        roomSendStates[tid] = st;
+        toPage({ type: "room-send-status", id: sid, state: st, reason: th.run.error || undefined });
+        if (st === "done" || st === "failed") delete roomSends[tid];
+      }
+    });
+    if (caReg) caSendThreads();
+    if (caReg && caReg.ui) caSendUI();
+    if (uiHello) sendUIState();
+    sendPins();
+    drawPins();
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if ((mac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+      e.preventDefault();
+      openFindBar();
+      return;
+    }
+    if (e.key === "Escape" && !e.defaultPrevented) {
+      if (saving) saving.done(false);
+      else if (installAsk) installAsk.done();
+      else if (renamePop) renamePop.done();
+      else if (fAsk) fAsk.done("dismissed");
+      else if (cAsk) cAsk.done("dismissed");
+      else if (dAsk) dAsk.done("dismissed");
+      else if (pAsk) pAsk.done("dismissed");
+      else if (devAsk) devAsk.done("dismissed");
+      else if (mAsk) mAsk.done("dismissed");
+      else if (perms) perms.done();
+      else if (listenBar) stopDict(dict, "viewer_stopped");
+      else if (readingBar) toPage({ type: "tts-stop" });
+      else if (findBar) closeFindBar();
+      else if (moreMenu) closeMoreMenu(true);
+      else if (verMenu) closeVerMenu(true);
+      else if (pop) closePop();
+      else if (mode) setMode(false);
+      else if (srcDrawer) closeSourceDrawer();
+      else if (drawer) closeDrawer();
+    }
+  });
+  addEventListener("resize", function () {
+    if (vpWidth > 0) frame.style.width = Math.min(vpWidth, innerWidth) + "px";
+    drawPins();
+  });
+
+  // -- changes ----------------------------------------------------------
+  function listen() {
+    if (!window.EventSource) return;
+    var es = new EventSource(C.api + "/shell?t=" + encodeURIComponent(C.token));
+    es.onmessage = function (e) {
+      var d;
+      try { d = JSON.parse(e.data); } catch (x) { return; }
+      var reload = !!d.comments;
+      if (d.version > latest) {
+        latest = d.version;
+        // a page that follows its versions reloads itself
+        if (!C.pinned) {
+          var prev = shown;
+          shown = d.version;
+          if (!pageFollows) hotReload(d.version, false, prev);
+        }
+        reload = true;
+      }
+      if (reload) load();
+    };
+  }
+  load();
+  listen();
+})

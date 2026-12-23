@@ -20,7 +20,10 @@ import (
 // follows in the same response, as one refused with nothing sent does
 // (#248). Before, the agent had the reasoning, then the refusal, and the
 // next candidate was never asked: GLM's thinking shown as it came, then
-// its filter's stop, and the turn ended with nothing (yhwangl on X).
+// its filter's stop, and the turn ended with nothing (yhwangl on X). A
+// reply that ends with only its reasoning said, where an empty reply goes
+// to a routing group's next member, is handed over the same way
+// (emptyEnded, #7446).
 //
 // What went through is read event by event to know where the next
 // stream's events go: an Anthropic stream's content blocks, a Responses
@@ -35,6 +38,12 @@ type refusalHandover struct {
 	open   map[int]bool // Anthropic: begun, not yet stopped
 	items  int          // Responses: output items added
 	seq    int          // Responses: the last sequence_number sent, -1 for none
+
+	// canned reads the answer's first text for a filter's canned line
+	// said as all of it (cannedRefusals, #10389); cannedHeld is what of
+	// it is held meanwhile, sent once it is read as none
+	canned     cannedRead
+	cannedHeld []byte
 }
 
 // errHandedOver is what a try's writes get once its refusal was handed to
@@ -89,7 +98,27 @@ func (h *holdWriter) passOver(b []byte) {
 			break
 		}
 		ev := p[:end]
-		switch kind, status, msg := streamEvent(ev); kind {
+		kind, status, msg := streamEvent(ev)
+		if kind == eventContent || len(o.cannedHeld) > 0 && kind != eventRefusal && kind != eventRefusalError && kind != eventError {
+			// the answer's text begins: a canned line said as all of it
+			// is handed over as the filter's refusal is (#10389), and
+			// what isn't one goes as it came
+			switch o.canned.read(ev, kind == eventEmptyEnd) {
+			case cannedSoFar:
+				o.cannedHeld = append(o.cannedHeld, ev...)
+				o.pending = p[end:]
+				continue
+			case cannedWhole:
+				o.pending, o.cannedHeld = nil, nil
+				h.handOver(refusedStatus, cannedNote(o.canned.said()), true)
+				return
+			}
+			if len(o.cannedHeld) > 0 {
+				o.spoke = true // its text said: the rest goes as it comes
+				break
+			}
+		}
+		switch kind {
 		case eventRefusal, eventRefusalError:
 			o.pending = nil
 			h.handOver(status, msg, true)
@@ -107,6 +136,19 @@ func (h *holdWriter) passOver(b []byte) {
 			o.pending = nil
 			h.handOver(status, msg, false)
 			return
+		case eventEmptyEnd:
+			// the reply's end with only reasoning before it, where an
+			// empty reply goes to the group's next member (emptyFails,
+			// #7446): longcat-2.5's reasoning that a call was next, then
+			// "stop" with none. Its usage and terminator go to nobody,
+			// and the next member's answer follows the reasoning.
+			if !h.emptyFails {
+				o.spoke = true
+				break
+			}
+			o.pending = nil
+			h.handOver(http.StatusBadGateway, emptyEnded, false)
+			return
 		case eventThinking, eventLead, eventBuffering:
 			o.track(ev)
 			h.out(ev)
@@ -115,11 +157,17 @@ func (h *holdWriter) passOver(b []byte) {
 			o.spoke = true
 		}
 	}
+	if o.spoke && len(o.cannedHeld) > 0 {
+		h.out(o.cannedHeld)
+		o.cannedHeld = nil
+	}
 	if o.spoke && len(o.pending) > 0 {
 		rest := o.pending
 		o.pending = nil
 		h.refusalAfter(rest)
-		h.out(rest)
+		if !h.handedOver { // the refusal in it handed the try over (handOffAfter)
+			h.out(rest)
+		}
 	}
 	h.flush()
 }
@@ -131,6 +179,43 @@ func (h *holdWriter) out(b []byte) {
 	}
 	h.sent(b)
 	h.w.Write(b)
+}
+
+// handsOff says whether a refusal that is the vendor's own finish code,
+// once its answer has gone out (refusalAfter), may hand the try over: the
+// reply is passing — what is still held goes through the scan, whose own
+// refusal paths (flow, handOver) ask the next candidate without it — a
+// candidate stands behind it reading Chat chunks, whose pieces carry no
+// index for the next stream's to collide with, and no call of the reply
+// has gone by, for the agent to be left holding beside the next member's.
+// An Anthropic or Responses client's stream is numbered, and what of it
+// has gone by untracked would number the next one's blocks wrong; its
+// refusal goes as it came, as before.
+func (h *holdWriter) handsOff() bool {
+	return h.passing && h.over != nil && h.over.proto == provider.Chat && !h.calls
+}
+
+// handOffAfter ends a passing try at the vendor's finish code saying the
+// turn it had begun was filtered (#5075): whatever it said first — the
+// canned line a word-list filter answers with — the code says the turn
+// was never answered, and a client that reads finish reasons fails the
+// whole turn on it, so the members left are asked in the same stream, as
+// a refusal after reasoning is (handOver). What went out first stays, as
+// that reasoning does; the refusal's own end (the finish chunk, usage,
+// [DONE]) isn't sent, and the next one's chunks follow without a second
+// 200. Its account doesn't rest: the request was refused, not the
+// account (#248).
+func (h *holdWriter) handOffAfter(status int, msg string) {
+	h.flush()
+	h.handedOver, h.passing = true, false
+	h.refused, h.failure, h.failMsg = true, status, msg
+	h.ended, h.tailN = false, 0
+	if h.alive != nil {
+		h.alive.sent = true
+	}
+	if h.stop != nil {
+		h.stop()
+	}
 }
 
 // handOver ends a passing try at its refusal (passOver): the agent has
@@ -159,7 +244,7 @@ func (h *holdWriter) handOver(status int, msg string, refused bool) {
 	// the refusal's own end (message_stop, [DONE]) wasn't sent: the
 	// reply isn't whole, and the next one's stream follows without its
 	// 200 and headers again
-	h.ended, h.tail = false, nil
+	h.ended, h.tailN = false, 0
 	if h.alive != nil {
 		h.alive.sent = true
 	}
@@ -178,8 +263,8 @@ func (o *refusalHandover) track(ev []byte) {
 	}
 	switch o.proto {
 	case provider.Anthropic:
-		typ := gjson.GetBytes(data, "type").String()
-		idx := gjson.GetBytes(data, "index")
+		typ := topGet(data, "type").String()
+		idx := topGet(data, "index")
 		if !idx.Exists() {
 			return
 		}
@@ -195,10 +280,10 @@ func (o *refusalHandover) track(ev []byte) {
 			delete(o.open, i)
 		}
 	case provider.Responses:
-		if oi := gjson.GetBytes(data, "output_index"); oi.Exists() {
+		if oi := topGet(data, "output_index"); oi.Exists() {
 			o.items = max(o.items, int(oi.Int())+1)
 		}
-		if sq := gjson.GetBytes(data, "sequence_number"); sq.Exists() {
+		if sq := topGet(data, "sequence_number"); sq.Exists() {
 			o.seq = int(sq.Int())
 		}
 	}
@@ -291,7 +376,7 @@ func (s *splicedWriter) rewrite(ev []byte) []byte {
 	if data == nil {
 		return ev
 	}
-	typ := gjson.GetBytes(data, "type").String()
+	typ := topGet(data, "type").String()
 	var fields []string
 	switch s.proto {
 	case provider.Anthropic:
@@ -333,7 +418,7 @@ func (s *splicedWriter) rewrite(ev []byte) []byte {
 	for _, e := range edits {
 		nd = append(nd[:e.at:e.at], append([]byte(e.to), nd[e.at+e.n:]...)...)
 	}
-	at := bytes.Index(ev, data)
+	at := bodyIndexBytes(ev, data)
 	if at < 0 {
 		return ev
 	}

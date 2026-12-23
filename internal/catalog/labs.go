@@ -44,73 +44,40 @@ func labsURL() string {
 // readLabs is the lab catalog Sync kept, by "lab/model", or none when it
 // has none or can't be read: the provider catalog answers alone, as it did
 // before there was one.
-func readLabs() map[string]mdModel {
-	b, err := os.ReadFile(LabsPath())
-	if err != nil {
-		return nil
-	}
-	var m map[string]mdModel
-	if json.Unmarshal(b, &m) != nil {
-		return nil
-	}
-	return m
+func readLabs(d *catalogReader) map[string]mdModel {
+	return readPieces(LabsPath(), d.labs, nil)
 }
 
 // syncLabs fetches the lab catalog into LabsPath, written whole through a
 // rename. A failed fetch keeps the one kept before.
-func syncLabs(ctx context.Context) error {
+func syncLabs(ctx context.Context) (bool, error) {
 	u := labsURL()
 	if u == "" {
-		return nil
+		return false, nil
 	}
 	labsTried.Store(true)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("User-Agent", "magpie")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("models.dev labs: %s", resp.Status)
+		return false, fmt.Errorf("models.dev labs: %s", resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return err
+		return false, err
 	}
 	var probe map[string]mdModel
 	if err := json.Unmarshal(b, &probe); err != nil || len(probe) == 0 {
-		return fmt.Errorf("models.dev labs: unexpected payload")
+		return false, fmt.Errorf("models.dev labs: unexpected payload")
 	}
-	p := LabsPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".labs-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), p); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return keepFetched(LabsPath(), b)
 }
 
 // labsMissing says the provider catalog is magpie's own but no lab catalog
@@ -131,9 +98,19 @@ func labsMissing() bool {
 func labKinEfforts(all map[string]mdProvider) {
 	type kin struct{ id, date string }
 	byFamily := map[string][]kin{}
+	// most loads have a lab model or two to look for, of a family each
+	want := map[string]bool{}
+	for b, x := range labs {
+		if len(efforts[b]) == 0 && thinks[b] && x.Family != "" {
+			want[x.Family] = true
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
 	for _, p := range all {
 		for id, x := range p.Models {
-			if x.Family != "" {
+			if want[x.Family] {
 				byFamily[x.Family] = append(byFamily[x.Family], kin{bareID(id), x.ReleaseDate})
 			}
 		}
@@ -168,7 +145,7 @@ func Describe(id, name string) Model {
 	m := Model{ID: id, Name: strings.TrimSpace(name)}
 	if m.Name == "" || m.Name == id {
 		m.Name = id
-		if n := NameOf(id); n != "" {
+		if n := NameFor(id); n != "" {
 			m.Name = n
 		}
 	}

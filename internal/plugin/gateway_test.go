@@ -221,6 +221,13 @@ func TestGatewayHookCannotChangeModelOrStream(t *testing.T) {
 func TestGatewayRunCapacityAndRelease(t *testing.T) {
 	sandbox(t)
 	gatewayFixture(t, `export function onRequest(body){return body}`)
+	// Capacity is what this test checks. Warm the host outside GatewayBegin's
+	// eleven-second first-request bound, which a busy machine can spend on setup.
+	warm, cancelWarm := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelWarm()
+	if err := Warm(warm); err != nil {
+		t.Fatalf("warming the plugin host: %v", err)
+	}
 	runs := make([]*GatewayRun, 0, 128)
 	t.Cleanup(func() {
 		for _, run := range runs {
@@ -475,7 +482,7 @@ export async function onRequest(body: Body): Promise<Body> { body.note += "-dire
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"magpie":{"hooks":"./src/request.ts"}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"main":"  ","exports":null,"magpie":{"hooks":"./src/request.ts","privacyRules":{"command":"detect","categories":[{"id":"code","label":"CODE"}]}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {

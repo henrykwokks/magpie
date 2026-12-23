@@ -110,6 +110,9 @@ func TestCodexRewritesLeaveTurnUndecoded(t *testing.T) {
 // two: encoding/json grew its buffer a step at a time, after scanning
 // each value a byte a call (#1532).
 func TestMarshalRawAllocatesOnce(t *testing.T) {
+	if raceOn {
+		t.Skip("under -race sync.Pool drops what json.Marshal's encoders keep, so each item allocates afresh")
+	}
 	q, err := rawObject(codexSession(60, func(int, map[string]any) {}))
 	if err != nil {
 		t.Fatal(err)
@@ -608,12 +611,14 @@ func wasPlainItemIDs(body []byte) []byte {
 		if json.Unmarshal(it["type"], &typ) == nil && typ == "reasoning" && !safeIDChars.MatchString(id) {
 			continue
 		}
-		if len(id) > itemIDCap {
-			id = boundItemID(id)
-		} else {
-			id = unsafeToolID.ReplaceAllString(id, "_")
+		switch {
+		case len(id) > itemIDCap && idOptional[typ]:
+			delete(it, "id")
+		case len(id) > itemIDCap:
+			it["id"], _ = json.Marshal(boundItemID(id, typ))
+		default:
+			it["id"], _ = json.Marshal(unsafeToolID.ReplaceAllString(id, "_"))
 		}
-		it["id"], _ = json.Marshal(id)
 		b, err := wasMarshalPlain(it)
 		if err != nil {
 			return body
